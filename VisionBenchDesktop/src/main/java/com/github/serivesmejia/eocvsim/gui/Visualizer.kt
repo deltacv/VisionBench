@@ -1,0 +1,517 @@
+/*
+ * Copyright (c) 2021 Sebastian Erives
+ * Licensed under the MIT License.
+ */
+
+package com.github.serivesmejia.eocvsim.gui
+
+import com.formdev.flatlaf.FlatLaf
+import com.github.serivesmejia.eocvsim.BuildInfo
+import com.github.serivesmejia.eocvsim.LifecycleSignal
+import com.github.serivesmejia.eocvsim.LifecycleSignal.Destroy.Reason
+import com.github.serivesmejia.eocvsim.config.ConfigManager
+import com.github.serivesmejia.eocvsim.gui.component.CollapsiblePanelX
+import com.github.serivesmejia.eocvsim.gui.component.tuner.ColorPicker
+import com.github.serivesmejia.eocvsim.gui.component.tuner.TunableFieldPanel
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.InputSourceDropTarget
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.SidebarPanel
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.TopMenuBar
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.opmode.OpModeSelectorPanel
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.opmode.SidebarOpModeTabPanel
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.pipeline.PipelineSelectorPanel
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.pipeline.SidebarPipelineTabPanel
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.pipeline.SourceSelectorPanel
+import com.github.serivesmejia.eocvsim.input.InputSourceManager
+import com.github.serivesmejia.eocvsim.output.RecordingManager
+import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
+import com.github.serivesmejia.eocvsim.pipeline.compiled.PipelineCompiler
+import com.github.serivesmejia.eocvsim.tuner.TunerManager
+import com.github.serivesmejia.eocvsim.util.event.EventHandler
+import com.github.serivesmejia.eocvsim.util.orchestration.initDependency
+import com.github.serivesmejia.eocvsim.util.orchestration.PhaseOrchestrableBase
+import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
+import com.github.serivesmejia.eocvsim.workspace.util.VSCodeLauncher
+import com.github.serivesmejia.eocvsim.workspace.util.template.GradleWorkspaceTemplate
+import com.qualcomm.robotcore.eventloop.opmode.OpMode
+import org.deltacv.common.pipeline.PipelineStatisticsCalculator
+import org.deltacv.common.util.loggerForThis
+import org.deltacv.vision.external.gui.SwingOpenCvViewport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.swing.Swing
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+import org.koin.core.qualifier.named
+import org.opencv.core.Size
+import org.openftc.easyopencv.OpenCvViewport
+import java.awt.BorderLayout
+import java.util.concurrent.CancellationException
+import java.awt.Dimension
+import java.awt.Taskbar
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import javax.swing.*
+
+class Visualizer : PhaseOrchestrableBase(), KoinComponent {
+
+    val onMainUpdate: EventHandler by inject(named("onMainLoop"))
+    private val engineInitFinished: EventHandler by inject(named("onInitFinished"))
+
+    val lifecycleChannel: Channel<LifecycleSignal> by inject(named("lifecycle"))
+
+    val pipelineManager: PipelineManager by inject()
+    val inputSourceManager: InputSourceManager by inject()
+    val configManager: ConfigManager by initDependency(inject())
+    val workspaceManager: WorkspaceManager by inject()
+    val dialogFactory: DialogFactory by inject()
+    val recordingManager: RecordingManager by inject()
+    val tunerManager: TunerManager by inject()
+    val pipelineStatisticsCalculator: PipelineStatisticsCalculator by inject()
+    val scope: CoroutineScope by inject()
+
+    val onInitFinished = EventHandler("OnVisualizerInitFinish")
+    val onPluginGuiAttachment = EventHandler("OnPluginGuiAttachment")
+
+    lateinit var frame: JFrame
+        private set
+
+    private val fpsMeterDescriptor: String
+        get() = "deltacv VisionBench v" + BuildInfo.STANDARD_VERSION_STRING + if (BuildInfo.IS_DEV) "-dev" else ""
+
+    @JvmField
+    val viewport = SwingOpenCvViewport(Size(1080.0, 720.0), fpsMeterDescriptor)
+
+    lateinit var menuBar: TopMenuBar
+        private set
+
+    lateinit var tunerMenuPanel: JPanel
+        private set
+
+    lateinit var sidebarContainer: JPanel
+        private set
+
+    lateinit var sidebarPanel: SidebarPanel
+        private set
+
+    lateinit var sidebarPipelineTabPanel: SidebarPipelineTabPanel
+        private set
+    lateinit var sidebarOpModeTabPanel: SidebarOpModeTabPanel
+        private set
+
+    lateinit var pipelineSelectorPanel: PipelineSelectorPanel
+        private set
+    lateinit var sourceSelectorPanel: SourceSelectorPanel
+        private set
+
+    lateinit var opModeSelectorPanel: OpModeSelectorPanel
+        private set
+
+    lateinit var tunerCollapsible: CollapsiblePanelX
+        private set
+
+    private var title = "VisionBench v" + BuildInfo.STANDARD_VERSION_STRING
+    private var titleMsg = "No pipeline"
+    private var beforeTitleMsg = ""
+
+    lateinit var colorPicker: ColorPicker
+        private set
+
+    @Volatile
+    var hasFinishedInitializing = false
+        private set
+
+    private val logger by loggerForThis()
+
+    private val pipelineRenderHook =
+        OpenCvViewport.RenderHook {
+            canvas, onscreenWidth, onscreenHeight, scaleBmpPxToCanvasPx, scaleCanvasDensity, userContext ->
+            if (pipelineManager.hasInitCurrentPipeline) {
+                pipelineManager.currentPipeline?.onDrawFrame(canvas, onscreenWidth, onscreenHeight, scaleBmpPxToCanvasPx, scaleCanvasDensity, userContext)
+            }
+        }
+
+    override suspend fun init() = withContext(Dispatchers.Swing) {
+        try {
+            com.github.serivesmejia.eocvsim.gui.theme.Theme.fromSimTheme(configManager.config.simTheme).install()
+        } catch (e: Exception) {
+            logger.error("Failed to install theme ${configManager.config.simTheme.name}", e)
+        }
+
+        Icons.setDark(FlatLaf.isLafDark())
+
+        if (BuildInfo.IS_DEV) {
+            title += "-dev "
+        }
+
+        // PluginOutput is only ever created once in the lifetime
+        // of the software. It however does not show up right away
+        // upon creation, as it simply attaches to the appropriate
+        // EventHandler-s to show up whenever signaled to do so.
+        dialogFactory.createPluginOutput()
+
+        frame = JFrame()
+
+        viewport.init()
+        viewport.dark = FlatLaf.isLafDark()
+        viewport.setFpsMeterEnabled(configManager.config.showFpsMeter)
+
+        colorPicker = ColorPicker(viewport)
+
+        val skiaPanel = viewport.skiaPanel()
+        skiaPanel.layout = BorderLayout()
+
+        frame.add(skiaPanel)
+
+        menuBar = TopMenuBar()
+        tunerMenuPanel = JPanel()
+
+        sidebarPanel = SidebarPanel()
+
+        sidebarPipelineTabPanel = SidebarPipelineTabPanel()
+        pipelineSelectorPanel = sidebarPipelineTabPanel.pipelineSelectorPanel
+        sourceSelectorPanel = sidebarPipelineTabPanel.sourceSelectorPanel
+
+        sidebarOpModeTabPanel = SidebarOpModeTabPanel()
+        opModeSelectorPanel = sidebarOpModeTabPanel.opModeSelectorPanel
+
+        sidebarPanel.add("Pipeline", sidebarPipelineTabPanel)
+        sidebarPanel.add("OpMode", sidebarOpModeTabPanel)
+
+        sidebarContainer = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            border = BorderFactory.createMatteBorder(0, 1, 0, 0, UIManager.getColor("Separator.foreground"))
+            add(sidebarPanel)
+        }
+
+        frame.jMenuBar = menuBar
+
+        frame.contentPane.dropTarget = InputSourceDropTarget()
+
+        tunerCollapsible = CollapsiblePanelX("Variable Tuner", null, null).apply {
+            contentPanel.layout = BoxLayout(contentPanel, BoxLayout.LINE_AXIS)
+            isVisible = false
+        }
+
+        val tunerScrollPane = JScrollPane(tunerMenuPanel).apply {
+            horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_ALWAYS
+            verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_NEVER
+        }
+
+        tunerCollapsible.contentPanel.add(tunerScrollPane)
+
+        onPluginGuiAttachment.run()
+        onPluginGuiAttachment.callRightAway = EventHandler.CallRightAway.InPlace
+
+        frame.add(tunerCollapsible, BorderLayout.SOUTH)
+        frame.add(sidebarContainer, BorderLayout.EAST)
+
+        frame.size = Dimension(780, 645)
+        frame.minimumSize = frame.size
+        frame.title = "VisionBench - No Pipeline"
+
+        frame.defaultCloseOperation = JFrame.DO_NOTHING_ON_CLOSE
+
+        frame.iconImages = listOf(
+            EOCVSimIconLibrary.icoEOCVSim128.image,
+            EOCVSimIconLibrary.icoEOCVSim64.image,
+            EOCVSimIconLibrary.icoEOCVSim32.image,
+            EOCVSimIconLibrary.icoEOCVSim16.image
+        )
+
+        if (Taskbar.isTaskbarSupported()) {
+            val taskbar = Taskbar.getTaskbar()
+            try {
+                taskbar.iconImage = EOCVSimIconLibrary.icoEOCVSim128.image
+            } catch (_: UnsupportedOperationException) {
+                logger.warn("Setting the Taskbar icon image is not supported on this platform")
+            } catch (_: SecurityException) {
+                logger.warn("Setting the Taskbar icon image was not allowed by the security manager")
+            }
+        }
+
+        frame.setLocationRelativeTo(null)
+        frame.extendedState = JFrame.MAXIMIZED_BOTH
+
+        frame.isVisible = true
+
+        onInitFinished.run()
+        onInitFinished.callRightAway = EventHandler.CallRightAway.InPlace
+        engineInitFinished.run()
+        engineInitFinished.callRightAway = EventHandler.CallRightAway.InPlace
+
+        registerListeners()
+
+        inputSourceManager.onInputSourceInitError {
+            dialogFactory.createInformation(
+                frame,
+                "Error while loading source.", "Falling back to previous source.",
+                "Operation failed"
+            )
+        }
+
+        // Subscribe to initializer begin events so the UI can show a cancelable loading
+        // dialog for slow initializations without the initializer knowing about the UI.
+        val inputSourceInitializer: com.github.serivesmejia.eocvsim.input.InputSourceInitializer by inject()
+        inputSourceInitializer.onInitBegin.attachPayload { session ->
+            // Let listeners decide whether to show a dialog. We show it when the
+            // session explicitly requested a dialog or when the source itself
+            // signals a slow initialization.
+            val shouldShow = session.hasSlowInitialization || (session.inputSource?.hasSlowInitialization == true)
+
+            if (!shouldShow) return@attachPayload
+
+            val dialog = dialogFactory.createInformation(
+                frame,
+                if (session.sourceName.isNullOrBlank()) "Opening source..." else "Opening ${session.sourceName}...",
+                null,
+                "Information",
+                "Cancel"
+            ) {
+                session.cancelJob.cancel(CancellationException())
+            }
+
+            // Dispose dialog when the session finishes (success/failure/cancel/timeout)
+            scope.launch {
+                try {
+                    session.resultSignal.await()
+                } catch (_: Exception) {
+                } finally {
+                    dialog.dispose()
+                }
+            }
+        }
+
+        hasFinishedInitializing = true
+
+        if (!PipelineCompiler.IS_USABLE) {
+            compilerUnsupported()
+        }
+
+        setupSubscriptions()
+    }
+
+    override suspend fun run() { }
+
+    private fun registerListeners() {
+
+        frame.addWindowListener(object : WindowAdapter() {
+            override fun windowClosing(e: WindowEvent) {
+                lifecycleChannel.trySend(LifecycleSignal.Destroy(Reason.USER_REQUESTED))
+            }
+        })
+
+        viewport.component.addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                if (!colorPicker.isPicking) {
+                    pipelineManager.callViewportTapped()
+                }
+            }
+        })
+
+        pipelineManager.onPipelineChange.attach { colorPicker.stopPicking() }
+    }
+
+    fun joinInit() {
+        while (!hasFinishedInitializing) {
+            Thread.onSpinWait()
+        }
+    }
+
+    override suspend fun destroy() {
+        SwingUtilities.invokeLater {
+            frame.isVisible = false
+            viewport.dispose()
+            frame.dispose()
+        }
+    }
+
+    private fun updateFrameTitle(title: String, titleMsg: String) {
+        frame.title = "$title - $titleMsg"
+    }
+
+    fun setTitleMessage(titleMsg: String) {
+        this.titleMsg = titleMsg
+        if (beforeTitleMsg != titleMsg) updateFrameTitle(title, titleMsg)
+        beforeTitleMsg = titleMsg
+    }
+
+    private fun updateTitle() {
+        val isBuildRunning = if (pipelineManager.compiledPipelineManager.isBuildRunning) "(Building)" else ""
+
+        val workspaceMsg = " - ${workspaceManager.workspaceFile.absolutePath} $isBuildRunning"
+
+        val isPaused = if (pipelineManager.paused) " (Paused)" else ""
+        val isRecording = if (recordingManager.isCurrentlyRecording()) " RECORDING" else ""
+
+        val msg = isRecording + isPaused
+
+        if (pipelineManager.currentPipeline == null) {
+            setTitleMessage("No pipeline$msg${workspaceMsg}")
+        } else {
+            setTitleMessage("${pipelineManager.currentPipelineName}$msg${workspaceMsg}")
+        }
+    }
+
+    private fun setupSubscriptions() {
+        pipelineManager.onPipelineChange {
+            colorPicker.stopPicking()
+
+            if(pipelineManager.currentPipeline !is OpMode && pipelineManager.currentPipeline != null) {
+                viewport.activate()
+                viewport.setRenderHook(pipelineRenderHook)
+            } else {
+                viewport.deactivate()
+                viewport.clearViewport()
+            }
+        }
+
+        pipelineManager.onUpdate {
+            if(pipelineManager.currentPipeline !is OpMode && pipelineManager.currentPipeline != null) {
+                viewport.notifyStatistics(
+                    pipelineStatisticsCalculator.avgFps,
+                    pipelineStatisticsCalculator.avgPipelineTime,
+                    pipelineStatisticsCalculator.avgOverheadTime
+                )
+            }
+
+            updateTitle()
+        }
+
+        pipelineManager.onPipelineTimeout {
+            dialogFactory.createInformation(
+                frame,
+                "Current pipeline took too long to ${pipelineManager.lastPipelineAction}",
+                "Falling back to DefaultPipeline",
+                "Operation failed"
+            )
+        }
+
+        pipelineManager.onPipelineOutputRequested {
+            dialogFactory.createPipelineOutput()
+        }
+
+        pipelineManager.onPipelineIndexSelected {
+            pipelineSelectorPanel.selectedIndex = pipelineManager.currentPipelineIndex
+        }
+
+        pipelineManager.compiledPipelineManager.onBuildStart {
+            onMainUpdate.once {
+                menuBar.workspCompile.isEnabled = false
+                pipelineSelectorPanel.buttonsPanel.pipelineCompileBtt.isEnabled = false
+            }
+        }
+
+        pipelineManager.compiledPipelineManager.onBuildEnd {
+            onMainUpdate.once {
+                menuBar.workspCompile.isEnabled = true
+                pipelineSelectorPanel.buttonsPanel.pipelineCompileBtt.isEnabled = true
+            }
+        }
+
+        pipelineManager.compiledPipelineManager.onBuildOutputRequested {
+            if (!com.github.serivesmejia.eocvsim.gui.dialog.Output.isAlreadyOpened) {
+                scope.launch(Dispatchers.Swing) {
+                    dialogFactory.createBuildOutput()
+                }
+            }
+        }
+
+        pipelineManager.compiledPipelineManager.onCompilerUnsupported {
+            onMainUpdate.once {
+                compilerUnsupported()
+            }
+        }
+
+        tunerManager.onTunableFieldsUpdated {
+            updateTunerFields(tunerManager.fields.map { TunableFieldPanel(it) })
+        }
+
+        tunerManager.onReevaluateConfigs {
+            for (component in tunerMenuPanel.components) {
+                if (component is TunableFieldPanel) {
+                    component.panelOptions?.reevaluateConfig()
+                }
+            }
+        }
+    }
+
+    fun updateTunerFields(fields: List<TunableFieldPanel>) {
+        tunerMenuPanel.removeAll()
+        tunerMenuPanel.repaint()
+
+        for (fieldPanel in fields) {
+            tunerMenuPanel.add(fieldPanel)
+            fieldPanel.showFieldPanel()
+        }
+
+        tunerCollapsible.isVisible = fields.isNotEmpty()
+    }
+
+    fun compilerUnsupported() {
+        dialogFactory.createInformation(
+            frame,
+            "Runtime pipeline builds are not supported on this JVM",
+            "For further info, check the VisionBench docs",
+            "Operation failed"
+        )
+    }
+
+
+    fun selectPipelinesWorkspace() {
+        dialogFactory.createFileChooser(frame, DialogFactory.FileChooser.Mode.DIRECTORY_SELECT)
+            .addCloseListener { option, selectedFile, _ ->
+                if (option == JFileChooser.APPROVE_OPTION && selectedFile != null) {
+                    if (!selectedFile.exists()) selectedFile.mkdir()
+                    onMainUpdate.once {
+
+                        workspaceManager.workspaceFile = selectedFile
+                    }
+                }
+            }
+    }
+
+
+    fun createVSCodeWorkspace() {
+        dialogFactory.createFileChooser(frame, DialogFactory.FileChooser.Mode.DIRECTORY_SELECT)
+            .addCloseListener { option, selectedFile, _ ->
+                if (option == JFileChooser.APPROVE_OPTION && selectedFile != null) {
+                    if (!selectedFile.exists()) selectedFile.mkdir()
+
+                    if (selectedFile.isDirectory && (selectedFile.listFiles()?.size ?: 0) == 0) {
+                        workspaceManager.createWorkspaceWithTemplateAsync(selectedFile, GradleWorkspaceTemplate) {
+                            askOpenVSCode()
+                        }
+                    } else {
+                        dialogFactory.createYesOrNo(
+                            frame,
+                            "Open Workspace",
+                            "The workspace has been successfully created. Do you want to open it?",
+                        ) { result ->
+                            if (result == JOptionPane.YES_OPTION) {
+                                VSCodeLauncher.launch(selectedFile)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    fun askOpenVSCode() {
+        dialogFactory.createYesOrNo(frame, "A new workspace was created. Do you want to open VS Code?", "") { result ->
+            if (result == 0) {
+                JOptionPane.showMessageDialog(
+                    frame,
+                    "After opening VS Code, you will need to install the Extension Pack for Java, for proper autocompletion support. Ensure you do so when asked by the editor!"
+                )
+                VSCodeLauncher.asyncLaunch(workspaceManager.workspaceFile, scope)
+
+            }
+        }
+    }
+}
+

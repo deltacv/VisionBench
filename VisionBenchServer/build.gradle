@@ -1,0 +1,41 @@
+plugins {
+    id 'org.jetbrains.kotlin.jvm'
+    id 'com.gradleup.shadow'
+    id 'org.photonvision.tools.WpilibTools'
+}
+
+apply from: '../build.common.gradle'
+
+dependencies {
+    api project(':VisionBenchCore')
+    runtimeOnly project(':VisionBenchCore').sourceSets.natives.output
+    implementation 'io.javalin:javalin:6.7.0'
+}
+
+tasks.withType(JavaExec).configureEach {
+    dependsOn ':VisionBenchCore:processNativesResources'
+}
+
+shadowJar {
+    mergeServiceFiles()
+    archiveClassifier.set(wpilibTools.currentPlatform.platformName)
+
+    from(sourceSets.main.output)
+    from(project(':VisionBenchCore').sourceSets.natives.output)
+
+    manifest {
+        attributes(
+                'Main-Class': 'com.github.serivesmejia.eocvsim.server.ServerMain'
+        )
+    }
+}
+
+tasks.register('runServer', JavaExec) {
+    dependsOn 'classes'
+    dependsOn ':VisionBenchCore:processNativesResources'
+
+    mainClass = 'com.github.serivesmejia.eocvsim.server.ServerMain'
+
+    classpath = sourceSets.main.runtimeClasspath +
+            project(':VisionBenchCore').sourceSets.natives.output
+}

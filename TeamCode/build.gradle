@@ -5,18 +5,29 @@ plugins {
 apply from: '../build.common.gradle'
 
 dependencies {
-    api project(':VisionBench')
+    api project(':VisionBenchDesktop')
     implementation "org.jetbrains.kotlin:kotlin-stdlib"
 }
 
 tasks.register('runSim', JavaExec) {
     dependsOn 'classes'
-    dependsOn ':VisionBench:processNativesResources'
-    dependsOn ':VisionBench:processEmbeddedPluginsResources'
+    dependsOn ':VisionBenchCore:processNativesResources'
+    dependsOn ':VisionBenchDesktop:processEmbeddedPluginsResources'
 
     mainClass = 'com.github.serivesmejia.eocvsim.Main'
 
     classpath = sourceSets.main.runtimeClasspath +
-            project(':VisionBench').sourceSets.natives.output +
-            project(':VisionBench').sourceSets.embeddedPlugins.output
+            project(':VisionBenchCore').sourceSets.natives.output +
+            project(':VisionBenchDesktop').sourceSets.embeddedPlugins.output
+}
+
+tasks.register('runServer', JavaExec) {
+    dependsOn 'classes'
+    dependsOn ':VisionBenchCore:processNativesResources'
+
+    mainClass = 'com.github.serivesmejia.eocvsim.server.ServerMain'
+
+    classpath = sourceSets.main.runtimeClasspath +
+            project(':VisionBenchServer').sourceSets.main.runtimeClasspath +
+            project(':VisionBenchCore').sourceSets.natives.output
 }

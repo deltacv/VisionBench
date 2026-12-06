@@ -1,0 +1,114 @@
+import io.github.fvarrui.javapackager.gradle.PackageTask
+
+plugins {
+    id 'org.jetbrains.kotlin.jvm'
+    id 'com.gradleup.shadow'
+    id 'org.photonvision.tools.WpilibTools'
+    id 'signing'
+    id "com.vanniktech.maven.publish"
+    id 'io.github.fvarrui.javapackager.plugin'
+    id "de.undercouch.download" version "5.7.0"
+}
+
+apply from: '../build.common.gradle'
+
+sourceSets {
+    bootstrap {
+        java {
+            srcDirs = ['src/bootstrap/java']
+        }
+    }
+
+    embeddedPlugins {
+        resources {
+            srcDir(layout.buildDirectory.dir("generated/embeddedPlugins"))
+        }
+    }
+}
+
+tasks.named('compileBootstrapJava', JavaCompile) {
+    options.release.set(8)
+}
+
+components.java {
+    tasks.named("shadowJar").configure {
+        enabled = project.gradle.startParameter.taskNames.contains("shadowJar")
+    }
+}
+
+def embeddedPluginsDir =
+        layout.buildDirectory.dir("generated/embeddedPlugins/embedded_plugins")
+
+tasks.register("downloadPaperVisionPlugin", Download) {
+    doFirst {
+        delete fileTree(embeddedPluginsDir.get().asFile) {
+            include "PaperVisionPlugin.jar"
+            include "VisionGraphPlugin-*.jar"
+            exclude "VisionGraphPlugin-${paperVisionVersion}.jar"
+        }
+    }
+
+    src paperVisionPluginUrl
+    dest embeddedPluginsDir.map { it.file("VisionGraphPlugin-${paperVisionVersion}.jar") }
+
+    overwrite false
+    onlyIfModified true
+    retries 3
+
+    inputs.property("paperVisionVersion", paperVisionVersion)
+}
+
+tasks.named("processEmbeddedPluginsResources") {
+    dependsOn("downloadPaperVisionPlugin")
+}
+
+shadowJar {
+    mergeServiceFiles()
+    archiveClassifier.set(wpilibTools.currentPlatform.platformName)
+
+    from(sourceSets.main.output)
+    from(sourceSets.bootstrap.output)
+    from(project(':VisionBenchCore').sourceSets.natives.output)
+    from(sourceSets.embeddedPlugins.output)
+
+    manifest {
+        attributes(
+                'Main-Class': 'com.github.serivesmejia.eocvsim.Bootstrap'
+        )
+    }
+}
+
+tasks.register('pack', PackageTask) {
+    dependsOn build
+    mainClass = 'com.github.serivesmejia.eocvsim.Main'
+    bundleJre = true
+    customizedJre = false
+    generateInstaller = true
+    platform = "auto"
+
+    winConfig {
+        icoFile = file('src/main/resources/images/icon/ico_eocvsim.ico')
+        generateMsi = false
+        disableDirPage = false
+        disableProgramGroupPage = false
+        disableFinishedPage = false
+    }
+
+    linuxConfig {
+        pngFile = file('src/main/resources/images/icon/ico_eocvsim.png')
+    }
+}
+
+dependencies {
+    api project(':VisionBenchCore')
+    runtimeOnly project(':VisionBenchCore').sourceSets.natives.output
+
+    implementation "com.formdev:flatlaf:$flatlaf_version"
+    implementation "com.formdev:flatlaf-intellij-themes:$flatlaf_version"
+    implementation "com.miglayout:miglayout-swing:$miglayout_version"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-swing:$kotlinx_coroutines_version"
+}
+
+tasks.withType(JavaExec).configureEach {
+    dependsOn ':VisionBenchCore:processNativesResources'
+}

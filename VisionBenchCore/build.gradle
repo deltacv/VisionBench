@@ -1,0 +1,155 @@
+import groovy.json.JsonOutput
+
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+plugins {
+    id 'org.jetbrains.kotlin.jvm'
+    id 'org.photonvision.tools.WpilibTools'
+    id 'signing'
+    id "com.vanniktech.maven.publish"
+}
+
+apply from: '../build.common.gradle'
+
+ext.kotest_version = '5.7.2'
+
+def generatedResourcesDirProvider = layout.buildDirectory.dir("generated/resources/buildinfo/main")
+
+tasks.register('writeBuildInfoJson') {
+    outputs.dir(generatedResourcesDirProvider)
+
+    doLast {
+        String date = DateTimeFormatter.ofPattern("yyyy-M-d hh:mm:ss")
+                .format(LocalDateTime.now())
+
+        def outputDir = generatedResourcesDirProvider.get().asFile
+        outputDir.mkdirs()
+
+        def buildInfo = [
+                versionString        : "$version",
+                standardVersionString: "$standardVersion",
+                buildDate            : date,
+                isDev                : version.toString().contains("dev"),
+                packagePlatform      : "${wpilibTools.currentPlatform.platformName}",
+                opencvVersion        : "$opencvVersion",
+                paperVisionVersion   : "$paperVisionVersion"
+        ]
+
+        def versionFile = new File(outputDir, "EOCVSimBuildInfo.json")
+
+        versionFile.text =
+                JsonOutput.prettyPrint(
+                        JsonOutput.toJson(buildInfo)
+                ) + System.lineSeparator()
+    }
+}
+
+def generatedResourcesDir = files(
+        generatedResourcesDirProvider
+).builtBy(tasks.named("writeBuildInfoJson"))
+
+sourceSets {
+    main {
+        resources {
+            srcDir(generatedResourcesDir)
+        }
+    }
+
+    natives {}
+}
+
+test {
+    useJUnitPlatform()
+    dependsOn processNativesResources
+    classpath += sourceSets.natives.output
+}
+
+apply from: '../test-logging.gradle'
+
+wpilibTools.deps.wpilibVersion = wpilibVersion
+
+def nativeConfigName = 'wpilibNatives'
+def nativeConfig = configurations.create(nativeConfigName)
+
+def nativeTasks = wpilibTools.createExtractionTasks {
+    configurationName = nativeConfigName
+}
+
+nativeTasks.addToSourceSetResources(sourceSets.natives)
+
+nativeConfig.dependencies.add wpilibTools.deps.wpilib("wpiutil")
+nativeConfig.dependencies.add wpilibTools.deps.wpilib("cscore")
+nativeConfig.dependencies.add wpilibTools.deps.wpilibOpenCv(opencvVersion)
+
+dependencies {
+    api project(':Common')
+    api project(':Vision')
+
+    api 'org.jetbrains.kotlin:kotlin-stdlib'
+
+    api(platform("io.insert-koin:koin-bom:$koin_version"))
+    api("io.insert-koin:koin-core")
+
+    implementation "org.eclipse.jdt:ecj:3.21.0"
+
+    // WPILib OpenCV replaces openpnp
+    api wpilibTools.deps.wpilibOpenCvJava(opencvVersion)
+    wpilibNatives wpilibTools.deps.wpilibOpenCv(opencvVersion)
+
+    // WPILib AprilTag replaces AprilTagDesktop
+    api wpilibTools.deps.wpilibJava("apriltag")
+    wpilibNatives wpilibTools.deps.wpilib("apriltag")
+
+    // WPILib cscore replaces steve
+    api wpilibTools.deps.wpilibJava("cscore")
+    wpilibNatives wpilibTools.deps.wpilib("cscore")
+
+    // cscore depends on these
+    api wpilibTools.deps.wpilibJava("wpinet")
+    wpilibNatives wpilibTools.deps.wpilib("wpinet")
+
+    api wpilibTools.deps.wpilibJava("wpiutil")
+    wpilibNatives wpilibTools.deps.wpilib("wpiutil")
+
+    // needed for apriltags
+    api wpilibTools.deps.wpilibJava("wpimath")
+    wpilibNatives wpilibTools.deps.wpilib("wpimath")
+
+    // needed for ntcore
+    api wpilibTools.deps.wpilibJava("datalog")
+    wpilibNatives wpilibTools.deps.wpilib("datalog")
+
+    api wpilibTools.deps.wpilibJava("ntcore")
+    wpilibNatives wpilibTools.deps.wpilib("ntcore")
+
+    // we don't use this directly... but we need this in the classpath
+    // for wpilib's geometry classes to work, used for apriltags
+    implementation "us.hebi.quickbuf:quickbuf-runtime:$quickbufVersion"
+
+    api "org.slf4j:slf4j-api:$slf4j_version"
+    implementation "org.apache.logging.log4j:log4j-api:$log4j_version"
+    implementation 'org.apache.logging.log4j:log4j-core:2.25.4'
+    implementation "org.apache.logging.log4j:log4j-slf4j2-impl:$log4j_version"
+
+    api "info.picocli:picocli:$picocli_version"
+    api "com.fasterxml.jackson.core:jackson-databind:$jackson_version"
+    api "com.fasterxml.jackson.module:jackson-module-kotlin:$jackson_version"
+    implementation "io.github.classgraph:classgraph:$classgraph_version"
+
+    implementation("org.java-websocket:Java-WebSocket:1.5.2")
+
+    implementation 'net.lingala.zip4j:zip4j:2.11.3'
+
+    api "org.jetbrains.kotlinx:kotlinx-coroutines-core:$kotlinx_coroutines_version"
+
+    testImplementation "io.kotest:kotest-runner-junit5:$kotest_version"
+    testImplementation "io.kotest:kotest-assertions-core:$kotest_version"
+
+    implementation "com.fasterxml.jackson.dataformat:jackson-dataformat-toml:$jackson_version"
+    implementation 'org.ow2.asm:asm:9.7'
+
+    implementation('org.deltacv.visionloop:streaming:1.2.9') {
+        transitive = false
+    }
+}

@@ -1,0 +1,101 @@
+/*
+ * Copyright (c) 2026 Sebastian Erives
+ * Licensed under the MIT License.
+ */
+
+package com.github.serivesmejia.eocvsim.tuner
+
+import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
+import com.github.serivesmejia.eocvsim.tuner.exception.CancelTunableFieldAddingException
+import com.github.serivesmejia.eocvsim.util.event.EventHandler
+import com.github.serivesmejia.eocvsim.util.orchestration.PhaseOrchestrableBase
+import com.github.serivesmejia.eocvsim.util.orchestration.dependency
+import org.deltacv.common.util.loggerForThis
+import org.deltacv.eocvsim.virtualreflect.VirtualField
+import org.deltacv.eocvsim.virtualreflect.VirtualReflection
+import org.deltacv.eocvsim.virtualreflect.jvm.JvmVirtualReflection
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+
+class TunerManager : PhaseOrchestrableBase(), KoinComponent {
+
+    private val pipelineManager: PipelineManager by dependency<PipelineManager>(inject())
+
+    val logger by loggerForThis()
+
+    val fields = mutableListOf<TunableField<*>>()
+
+    val onTunableFieldsUpdated = EventHandler("TunerManager-OnFieldsUpdated")
+    val onReevaluateConfigs = EventHandler("TunerManager-OnReevaluateConfigs")
+
+    var reflect: VirtualReflection = JvmVirtualReflection
+
+    override suspend fun init() {
+        pipelineManager.onPipelineChange.attach { reset() }
+        refreshFields()
+    }
+
+    private fun refreshFields() {
+        pipelineManager.reflectTarget?.let { target ->
+            addFieldsFrom(target)
+            onTunableFieldsUpdated.run()
+
+            val iterator = fields.iterator()
+            while (iterator.hasNext()) {
+                val field = iterator.next()
+                try {
+                    field.init()
+                } catch (e: CancelTunableFieldAddingException) {
+                    logger.info("Field ${field.fieldName} was removed due to \"${e.message}\"")
+                    iterator.remove()
+                }
+            }
+        }
+    }
+
+    override suspend fun run() {
+        for (field in fields.toList()) { // toList to avoid concurrent modification issues
+            try {
+                field.update()
+            } catch (ex: Exception) {
+                logger.error("Error while updating field ${field.fieldName}", ex)
+            }
+        }
+    }
+
+    override suspend fun destroy() {
+        reset()
+    }
+
+    fun reset() {
+        fields.clear()
+        refreshFields()
+    }
+
+    fun newTunableFieldInstanceFor(field: VirtualField, pipeline: Any): TunableField<*>? {
+        return TunableFieldRegistry.getTunableFieldFor(field, pipeline)
+    }
+
+    fun addFieldsFrom(pipeline: Any) {
+        val reflectContext = reflect.contextOf(pipeline) ?: return
+        val virtualFields = reflectContext.fields
+
+        for (field in virtualFields) {
+            val tunableField = newTunableFieldInstanceFor(field, pipeline)
+            if (tunableField != null) {
+                fields.add(tunableField)
+            }
+        }
+    }
+
+    fun getCurrentTunableFieldWithLabel(label: String): TunableField<*>? {
+        val labeledField = fields.find { it.reflectionField.label == label }
+        labeledField?.isIgnoreGuiUpdates = true
+        return labeledField
+    }
+
+    fun reevaluateConfigs() {
+        onReevaluateConfigs.run()
+    }
+
+}

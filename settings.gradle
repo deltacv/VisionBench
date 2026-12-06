@@ -18,6 +18,8 @@ plugins {
 rootProject.name = 'VisionBench'
 
 include 'TeamCode'
-include 'VisionBench'
+include 'VisionBenchCore'
+include 'VisionBenchDesktop'
+include 'VisionBenchServer'
 include 'Common'
 include 'Vision'
