@@ -115,3 +115,5 @@ fabric.properties
 
 imgui.ini
 .vscode
+networktables.json
+networktables.json.bck
