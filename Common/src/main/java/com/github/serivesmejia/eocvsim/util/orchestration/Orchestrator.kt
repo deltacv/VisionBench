@@ -135,6 +135,7 @@ class Orchestrator(
     }
 
     private val registrations = mutableListOf<Registration>()
+    private val cachedWaves = mutableMapOf<Phase, List<List<ActiveRegistration>>>()
     private var tasksWired = false
     private var currentPhase: Phase = Phase.INIT
     private var runPhaseStarted = false
@@ -185,6 +186,7 @@ class Orchestrator(
         }
 
         registrations.add(registration)
+        cachedWaves.clear()
 
         logger.debug(
             "Registered target ${registration.instance::class.qualifiedName} with ${registration.phases.size} phase(s)"
@@ -195,59 +197,23 @@ class Orchestrator(
         ensureTasksWired()
 
         val phase = currentPhase
+        val verboseDebug = phase != Phase.RUN
+        val waves = cachedWaves[phase] ?: computeWaves(phase, verboseDebug).also { cachedWaves[phase] = it }
 
         runBlocking(scope.coroutineContext) {
-            val verboseDebug = phase != Phase.RUN
             val logLifecycle = beginLifecycleLog(phase)
 
-            val phaseRegistrations = activeRegistrationsFor(phase)
-
-            logExecutionGraphOnce(phase, phaseRegistrations)
-
             if (logLifecycle) {
-                logger.info("Starting orchestration phase $phase with ${phaseRegistrations.size} registration(s)")
+                val targetCount = waves.sumOf { it.size }
+                logger.info("Starting orchestration phase $phase with $targetCount registration(s)")
             }
-            validateDependenciesExist(phase, phaseRegistrations, verboseDebug)
 
-            val pending = phaseRegistrations.toMutableList()
-            val executedTargets = mutableListOf<Orchestrable>()
-            var wave = 0
-
-            while (pending.isNotEmpty()) {
-                wave++
-
-                val ready = pending.filter { registration ->
-                    registration.dependencies.all { dependency ->
-                        executedTargets.any { executed -> matchesDependency(executed, dependency) }
-                    }
-                }
-
-                if (verboseDebug) {
-                    logger.debug(
-                        "Wave $wave -> pending=${pending.size}, ready=${ready.size}, executed=${executedTargets.size}"
-                    )
-                }
-
-                if (verboseDebug && ready.isNotEmpty()) {
-                    val readyNames = ready.joinToString { it.instance::class.qualifiedName ?: "<anonymous>" }
-                    logger.debug("Wave $wave ready targets: $readyNames")
-                }
-
-                if (ready.isEmpty()) {
-                    val remaining = pending.joinToString { it.instance::class.qualifiedName ?: "<anonymous>" }
-                    logger.error("Deadlock/cycle detected in phase $phase, remaining: $remaining")
-
-                    throw IllegalStateException(
-                        "Circular dependency detected in phase $phase among remaining targets: $remaining"
-                    )
-                }
-
-                // Execute this dependency wave in parallel.
-                runBatchInParallel(ready, wave, verboseDebug)
-
-                for (registration in ready) {
-                    executedTargets.add(registration.instance)
-                    pending.remove(registration)
+            for (i in waves.indices) {
+                val wave = waves[i]
+                if (!verboseDebug && wave.size == 1) {
+                    invokeTarget(wave[0])
+                } else {
+                    runBatchInParallel(wave, i + 1, verboseDebug)
                 }
             }
 
@@ -255,6 +221,55 @@ class Orchestrator(
                 logger.info("Orchestration phase $phase finished successfully")
             }
         }
+    }
+
+    private fun computeWaves(phase: Phase, verboseDebug: Boolean): List<List<ActiveRegistration>> {
+        val phaseRegistrations = activeRegistrationsFor(phase)
+        logExecutionGraphOnce(phase, phaseRegistrations)
+        validateDependenciesExist(phase, phaseRegistrations, verboseDebug)
+
+        val pending = phaseRegistrations.toMutableList()
+        val executedTargets = mutableListOf<Orchestrable>()
+        val result = mutableListOf<List<ActiveRegistration>>()
+        var wave = 0
+
+        while (pending.isNotEmpty()) {
+            wave++
+
+            val ready = pending.filter { registration ->
+                registration.dependencies.all { dependency ->
+                    executedTargets.any { executed -> matchesDependency(executed, dependency) }
+                }
+            }
+
+            if (verboseDebug) {
+                logger.debug(
+                    "Wave $wave -> pending=${pending.size}, ready=${ready.size}, executed=${executedTargets.size}"
+                )
+                if (ready.isNotEmpty()) {
+                    val readyNames = ready.joinToString { it.instance::class.qualifiedName ?: "<anonymous>" }
+                    logger.debug("Wave $wave ready targets: $readyNames")
+                }
+            }
+
+            if (ready.isEmpty()) {
+                val remaining = pending.joinToString { it.instance::class.qualifiedName ?: "<anonymous>" }
+                logger.error("Deadlock/cycle detected in phase $phase, remaining: $remaining")
+
+                throw IllegalStateException(
+                    "Circular dependency detected in phase $phase among remaining targets: $remaining"
+                )
+            }
+
+            result.add(ready)
+
+            for (registration in ready) {
+                executedTargets.add(registration.instance)
+                pending.remove(registration)
+            }
+        }
+
+        return result
     }
 
     fun orchestrate(phase: Phase) {

@@ -45,6 +45,7 @@ open class ParamEventHandler<T> @JvmOverloads constructor(
     protected val persistentRemoveQueue = ArrayDeque<Int>()
     protected val persistentQueueLock = Any()
     protected val persistentContextCache = HashMap<Int, ParamEventListenerContext<T>>()
+    @Volatile private var hasPendingPersistentMutations = false
 
     // once listeners
     protected var onceListenersCurrent = ArrayDeque<ParamOnceEventListener<T>>()
@@ -53,6 +54,7 @@ open class ParamEventHandler<T> @JvmOverloads constructor(
     protected var onceListenersQueue = ArrayDeque<ParamOnceEventListener<T>>()
     protected var onceIdsQueue = ArrayDeque<Int>()
     protected val onceLock = Any()
+    @Volatile private var hasPendingOnceListeners = false
 
     // run with payload
     fun run(payload: T) {
@@ -67,17 +69,22 @@ open class ParamEventHandler<T> @JvmOverloads constructor(
     fun oncePayload(listener: ParamOnceEventListener<T>): EventListenerId = onceRaw(listener)
 
     protected fun runPersistentListeners(payload: T) {
-        synchronized(persistentQueueLock) {
-            while (persistentAddQueue.isNotEmpty()) {
-                val (id, listener) = persistentAddQueue.removeFirst()
-                persistentListeners[id] = listener
-            }
-            while (persistentRemoveQueue.isNotEmpty()) {
-                val id = persistentRemoveQueue.removeFirst()
-                persistentListeners.remove(id)
-                persistentContextCache.remove(id)
+        if (hasPendingPersistentMutations) {
+            synchronized(persistentQueueLock) {
+                while (persistentAddQueue.isNotEmpty()) {
+                    val (id, listener) = persistentAddQueue.removeFirst()
+                    persistentListeners[id] = listener
+                }
+                while (persistentRemoveQueue.isNotEmpty()) {
+                    val id = persistentRemoveQueue.removeFirst()
+                    persistentListeners.remove(id)
+                    persistentContextCache.remove(id)
+                }
+                hasPendingPersistentMutations = false
             }
         }
+
+        if (persistentListeners.isEmpty()) return
 
         fun run(id: Int, listener: ParamEventListener<T>) {
             val remover = persistentContextCache.getOrPut(id) { ParamEventListenerContext(this, EventListenerId(id)) }
@@ -99,10 +106,16 @@ open class ParamEventHandler<T> @JvmOverloads constructor(
     }
 
     protected fun runOnceListeners(payload: T) {
+        if (!hasPendingOnceListeners) return
+
         val toRunListeners: ArrayDeque<ParamOnceEventListener<T>>
         val toRunIds: ArrayDeque<Int>
 
         synchronized(onceLock) {
+            if (onceListenersQueue.isEmpty()) {
+                hasPendingOnceListeners = false
+                return
+            }
             toRunListeners = onceListenersQueue
             toRunIds = onceIdsQueue
 
@@ -111,6 +124,7 @@ open class ParamEventHandler<T> @JvmOverloads constructor(
 
             onceListenersCurrent = toRunListeners
             onceIdsCurrent = toRunIds
+            hasPendingOnceListeners = false
         }
 
         while (toRunListeners.isNotEmpty()) {
@@ -139,6 +153,7 @@ open class ParamEventHandler<T> @JvmOverloads constructor(
         val id = EventListenerId(idCounter.getAndIncrement())
         synchronized(persistentQueueLock) {
             persistentAddQueue.addLast(id.value to listener)
+            hasPendingPersistentMutations = true
         }
         return id
     }
@@ -151,6 +166,7 @@ open class ParamEventHandler<T> @JvmOverloads constructor(
         synchronized(onceLock) {
             onceListenersQueue.addLast(listener)
             onceIdsQueue.addLast(id.value)
+            hasPendingOnceListeners = true
         }
 
         return id
@@ -173,6 +189,7 @@ open class ParamEventHandler<T> @JvmOverloads constructor(
 
         synchronized(persistentQueueLock) {
             persistentRemoveQueue.addLast(id.value)
+            hasPendingPersistentMutations = true
         }
     }
 

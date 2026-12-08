@@ -66,9 +66,12 @@ val eocvSimEngineModule = module {
 val eocvSimHeadlessModule = module {
     single<OpenCvViewport> {
         OffscreenSkiaOpenCvViewport(
-            Size(1080.0, 720.0),
+            Size(640.0, 480.0),
             "deltacv VisionBench v${BuildInfo.STANDARD_VERSION_STRING}"
-        ).apply { init() }
+        ).apply {
+            init()
+            setFpsMeterEnabled(false)
+        }
     }
     single<PluginOutputHandler> { HeadlessPluginOutputHandler() }
     single<CrashReporter> { HeadlessCrashReporter() }

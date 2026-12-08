@@ -8,6 +8,7 @@ package com.github.serivesmejia.eocvsim.input.source
 import com.fasterxml.jackson.annotation.JsonAutoDetect
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.serivesmejia.eocvsim.input.InputSource
+import com.github.serivesmejia.eocvsim.input.SourceColorFormat
 import com.github.serivesmejia.eocvsim.util.InputFileFilter
 import com.github.serivesmejia.eocvsim.util.InputFileFilters
 import org.opencv.core.Mat
@@ -36,7 +37,11 @@ class ImageSource @JvmOverloads constructor(
 
     @Transient private var matRecycler = MatRecycler(2)
 
+    @Transient private var dirty = true
+
     override val sourceSize get() = size
+    override val outputFormat: SourceColorFormat get() = SourceColorFormat.RGB
+    override val hasNewFrame: Boolean get() = dirty
 
     override fun init(): Boolean {
         if (initialized) return false
@@ -98,17 +103,13 @@ class ImageSource @JvmOverloads constructor(
         }
 
         Imgproc.cvtColor(img, img, Imgproc.COLOR_BGR2RGB)
+        dirty = true
     }
 
     override fun update(): Mat? {
-        if (lastCloneTo == null) lastCloneTo = matRecycler.takeMatOrNull()
-
-        if (img == null || lastCloneTo == null) return null
-
-        lastCloneTo!!.release()
-        img!!.copyTo(lastCloneTo)
-
-        return lastCloneTo
+        if (img == null) return null
+        dirty = false
+        return img
     }
 
     override fun cleanIfDirty() {

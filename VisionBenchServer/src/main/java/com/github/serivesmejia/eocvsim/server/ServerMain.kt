@@ -44,6 +44,9 @@ class VisionBenchServerCommand : Runnable {
     @CommandLine.Option(names = ["--nt-server"], description = ["NetworkTables 4 server host (optional; starts local NT server if omitted)"])
     var ntServer: String? = null
 
+    @CommandLine.Option(names = ["--no-overlay"], description = ["Disable Skia/Canvas overlays for lowest latency raw pipeline streaming"])
+    var noOverlay: Boolean = false
+
     @CommandLine.Option(names = ["-w", "--workspace"], description = ["Workspace path to use during this run"])
     var workspacePath: String? = null
 
@@ -72,7 +75,8 @@ class VisionBenchServerCommand : Runnable {
             httpPort = httpPort,
             mjpegPort = mjpegPort,
             ntTeam = ntTeam,
-            ntServer = ntServer
+            ntServer = ntServer,
+            initialOverlayEnabled = !noOverlay
         )
 
         GlobalContext.startKoin {

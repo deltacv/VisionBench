@@ -88,7 +88,7 @@ class InputSourceManager : PhaseOrchestrableBase(), KoinComponent {
 
         for ((name, source) in inputSourceLoader.loadedInputSources) {
             logger.info("Loaded input source $name")
-            addInputSource(name, source)
+            addInputSource(name, source, persist = false)
         }
     }
 
@@ -116,22 +116,36 @@ class InputSourceManager : PhaseOrchestrableBase(), KoinComponent {
         try {
             currentSource.isPaused = isPaused
 
+            if (!currentSource.hasNewFrame && lastMatFromSource != null && !lastMatFromSource!!.empty()) {
+                return
+            }
+
             val m = currentSource.update()
 
             if (m != null && !m.empty()) {
                 val nextMat = matRecycler.takeMatOrNull() ?: matRecycler.takeMatOrInterrupt()
-                
-                // Directly convert from the source 'm' (RGB) into our properly sized 'nextMat' (RGBA)
-                // This avoids allocating native buffers once nextMat is initialized natively for the first few frames
-                Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_RGB2RGBA)
-                
+
+                when (currentSource.outputFormat) {
+                    SourceColorFormat.RGBA -> m.copyTo(nextMat)
+                    SourceColorFormat.BGR -> Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_BGR2RGBA)
+                    SourceColorFormat.BGRA -> Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_BGRA2RGBA)
+                    SourceColorFormat.GRAY -> Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_GRAY2RGBA)
+                    SourceColorFormat.RGB -> {
+                        if (m.channels() == 4) {
+                            m.copyTo(nextMat)
+                        } else {
+                            Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_RGB2RGBA)
+                        }
+                    }
+                }
+
                 val prev = lastMatFromSource
                 if (prev is MatRecycler.RecyclableMat) {
                     prev.returnMat()
                 } else {
                     prev?.release()
                 }
-                
+
                 lastMatFromSource = nextMat
             }
         } catch (ex: Exception) {
@@ -147,7 +161,12 @@ class InputSourceManager : PhaseOrchestrableBase(), KoinComponent {
     }
 
     @JvmOverloads
-    fun addInputSource(name: String, inputSource: InputSource?, dispatchedByUser: Boolean = false) {
+    fun addInputSource(
+        name: String,
+        inputSource: InputSource?,
+        dispatchedByUser: Boolean = false,
+        persist: Boolean = true
+    ) {
         if (inputSource == null) return
 
         if (sources.containsKey(name)) return
@@ -159,7 +178,7 @@ class InputSourceManager : PhaseOrchestrableBase(), KoinComponent {
             inputSource.createdOn = System.currentTimeMillis()
         }
 
-        if (!inputSource.isDefault) {
+        if (!inputSource.isDefault && persist) {
             inputSourceLoader.saveInputSource(name, inputSource)
             inputSourceLoader.saveInputSourcesToFile()
         }

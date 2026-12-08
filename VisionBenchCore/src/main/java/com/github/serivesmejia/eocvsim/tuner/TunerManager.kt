@@ -30,6 +30,9 @@ class TunerManager : PhaseOrchestrableBase(), KoinComponent {
 
     var reflect: VirtualReflection = JvmVirtualReflection
 
+    private var lastUpdateNanos = 0L
+    private val updateIntervalNanos = 50_000_000L // 20 Hz reflection polling cap
+
     override suspend fun init() {
         pipelineManager.onPipelineChange.attach { reset() }
         refreshFields()
@@ -54,7 +57,14 @@ class TunerManager : PhaseOrchestrableBase(), KoinComponent {
     }
 
     override suspend fun run() {
-        for (field in fields.toList()) { // toList to avoid concurrent modification issues
+        if (fields.isEmpty()) return
+
+        val now = System.nanoTime()
+        if (now - lastUpdateNanos < updateIntervalNanos) return
+        lastUpdateNanos = now
+
+        for (i in fields.indices) {
+            val field = fields.getOrNull(i) ?: continue
             try {
                 field.update()
             } catch (ex: Exception) {

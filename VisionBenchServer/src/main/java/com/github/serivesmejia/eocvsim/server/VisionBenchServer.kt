@@ -36,7 +36,8 @@ class VisionBenchServer(
     private val httpPort: Int = 5800,
     private val mjpegPort: Int = 1181,
     private val ntTeam: Int? = null,
-    private val ntServer: String? = null
+    private val ntServer: String? = null,
+    initialOverlayEnabled: Boolean = true
 ) : KoinComponent, AutoCloseable {
 
     private val logger by loggerForThis()
@@ -55,6 +56,10 @@ class VisionBenchServer(
     private var app: Javalin? = null
     private var matPoster: ServerMatPoster? = null
     private var ntBridge: NetworkTablesBridge? = null
+
+    @Volatile
+    var overlayEnabled: Boolean = initialOverlayEnabled
+        private set
 
     fun start() {
         val javalin = Javalin.create { config ->
@@ -78,17 +83,15 @@ class VisionBenchServer(
 
             val vp = viewport
             if (vp is OffscreenSkiaOpenCvViewport) {
-                vp.attachOutputPoster(poster)
+                vp.setFpsMeterEnabled(false)
                 vp.setRenderHook(PipelineRenderHook)
-                vp.activate()
-            } else {
-                pipelineManager.pipelineOutputPosters.add(poster)
             }
+            applyOverlayMode(overlayEnabled)
 
             ntBridge = NetworkTablesBridge(teamNumber = ntTeam, serverAddress = ntServer).also { it.start() }
 
             javalin.start(httpPort)
-            logger.info("VisionBenchServer HTTP/WS listening on port {} (MJPEG on port {})", httpPort, mjpegPort)
+            logger.info("VisionBenchServer HTTP/WS listening on port {} (MJPEG on port {}, overlay={})", httpPort, mjpegPort, overlayEnabled)
         }
 
         app = javalin
@@ -215,6 +218,37 @@ class VisionBenchServer(
             pipelineManager.compiledPipelineManager.asyncBuild()
             ctx.json(mapOf("ok" to true, "started" to true))
         }
+
+        javalin.post("/api/stream/overlay") { ctx ->
+            val enabled = mapper.readTree(ctx.body()).get("enabled")?.asBoolean() ?: run {
+                ctx.status(400).json(mapOf("error" to "Missing 'enabled' boolean"))
+                return@post
+            }
+            applyOverlayMode(enabled)
+            broadcastEvent("status", buildStatusSnapshot())
+            ctx.json(mapOf("ok" to true, "overlay" to overlayEnabled))
+        }
+    }
+
+    fun applyOverlayMode(enabled: Boolean) {
+        overlayEnabled = enabled
+        val poster = matPoster ?: return
+        val vp = viewport
+        if (vp is OffscreenSkiaOpenCvViewport) {
+            if (enabled) {
+                pipelineManager.pipelineOutputPosters.remove(poster)
+                vp.attachOutputPoster(poster)
+                vp.activate()
+            } else {
+                vp.detachOutputPoster(poster)
+                vp.deactivate()
+                if (!pipelineManager.pipelineOutputPosters.contains(poster)) {
+                    pipelineManager.pipelineOutputPosters.add(poster)
+                }
+            }
+        } else if (!pipelineManager.pipelineOutputPosters.contains(poster)) {
+            pipelineManager.pipelineOutputPosters.add(poster)
+        }
     }
 
     private fun registerWebSocket(javalin: Javalin) {
@@ -253,14 +287,6 @@ class VisionBenchServer(
             broadcastEvent("status", buildStatusSnapshot())
         }
         pipelineManager.onUpdate {
-            if (pipelineManager.currentPipeline != null) {
-                viewport.notifyStatistics(
-                    stats.avgFps,
-                    stats.avgPipelineTime,
-                    stats.avgOverheadTime
-                )
-            }
-
             val now = System.currentTimeMillis()
             if (wsClients.isNotEmpty() && now - lastStatsBroadcastMs >= 500) {
                 lastStatsBroadcastMs = now
@@ -305,6 +331,7 @@ class VisionBenchServer(
         "activePipelineIndex" to pipelineManager.currentPipelineIndex,
         "activeSource" to inputSourceManager.currentInputSource?.name,
         "paused" to pipelineManager.paused,
+        "overlay" to overlayEnabled,
         "buildRunning" to pipelineManager.compiledPipelineManager.isBuildRunning,
         "fps" to stats.avgFps,
         "pipelineMs" to stats.avgPipelineTime,

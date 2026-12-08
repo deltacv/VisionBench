@@ -15,7 +15,8 @@ import org.wpilib.vision.camera.MjpegServer
 
 /**
  * [MatPoster] backed by WPILib cscore ([CvSource] + [MjpegServer]),
- * streaming processed frames (including offscreen Skiko overlays) over HTTP MJPEG.
+ * streaming processed frames over HTTP MJPEG on a conflating background worker thread
+ * so JPEG encoding never stalls the pipeline loop.
  */
 class ServerMatPoster(
     sourceName: String = "VisionBench",
@@ -32,31 +33,77 @@ class ServerMatPoster(
         setCompression(75)
     }
 
+    private val lock = Object()
+    private val pendingMat = Mat()
+    private val workMat = Mat()
     private val bgrMat = Mat()
+    private var hasPending = false
+
+    @Volatile
+    private var running = true
+
+    private val encoderThread = Thread({
+        while (running) {
+            var gotFrame = false
+            synchronized(lock) {
+                while (running && !hasPending) {
+                    try {
+                        lock.wait(200)
+                    } catch (_: InterruptedException) {
+                        if (!running) break
+                    }
+                }
+                if (running && hasPending) {
+                    pendingMat.copyTo(workMat)
+                    hasPending = false
+                    gotFrame = true
+                }
+            }
+
+            if (gotFrame && !workMat.empty()) {
+                when (workMat.channels()) {
+                    4 -> {
+                        Imgproc.cvtColor(workMat, bgrMat, Imgproc.COLOR_RGBA2BGR)
+                        cvSource.putFrame(bgrMat)
+                    }
+                    3 -> cvSource.putFrame(workMat)
+                    else -> {
+                        Imgproc.cvtColor(workMat, bgrMat, Imgproc.COLOR_GRAY2BGR)
+                        cvSource.putFrame(bgrMat)
+                    }
+                }
+            }
+        }
+    }, "ServerMatPoster-Encoder").apply {
+        isDaemon = true
+        start()
+    }
 
     init {
         logger.info("MJPEG stream started on port {} (source={})", port, sourceName)
     }
 
     override fun post(mat: Mat, userContext: Any) {
-        if (mat.empty()) return
-
-        when (mat.channels()) {
-            4 -> {
-                Imgproc.cvtColor(mat, bgrMat, Imgproc.COLOR_RGBA2BGR)
-                cvSource.putFrame(bgrMat)
-            }
-            3 -> cvSource.putFrame(mat)
-            else -> {
-                Imgproc.cvtColor(mat, bgrMat, Imgproc.COLOR_GRAY2BGR)
-                cvSource.putFrame(bgrMat)
-            }
+        if (!running || mat.empty()) return
+        synchronized(lock) {
+            mat.copyTo(pendingMat)
+            hasPending = true
+            lock.notifyAll()
         }
     }
 
     override fun close() {
+        running = false
+        synchronized(lock) {
+            lock.notifyAll()
+        }
+        encoderThread.interrupt()
         runCatching { mjpegServer.close() }
         runCatching { cvSource.close() }
+        synchronized(lock) {
+            pendingMat.release()
+        }
+        workMat.release()
         bgrMat.release()
     }
 }

@@ -38,6 +38,7 @@ import org.firstinspires.ftc.vision.VisionProcessor
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
+import org.opencv.core.Mat
 import org.openftc.easyopencv.OpenCvPipeline
 import org.openftc.easyopencv.OpenCvViewport
 import org.openftc.easyopencv.processFrameInternal
@@ -94,7 +95,7 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
 
     val logger by loggerForThis()
 
-    val pipelineOutputPosters = ArrayList<MatPoster>()
+    val pipelineOutputPosters = java.util.concurrent.CopyOnWriteArrayList<MatPoster>()
     val pipelineFpsCounter = FpsCounter()
 
     var hasInitCurrentPipeline = false
@@ -126,7 +127,7 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
     var previousPipeline: OpenCvPipeline? = null
         private set
 
-    val activePipelineContexts = ArrayList<ExecutorCoroutineDispatcher>()
+    val activePipelineContexts = java.util.concurrent.CopyOnWriteArrayList<ExecutorCoroutineDispatcher>()
     private var currentPipelineContext: ExecutorCoroutineDispatcher? = null
 
     @Volatile
@@ -284,14 +285,17 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
     }
 
     private var wasBuildRunning = false
+    private val pipelineInputMat by lazy { Mat() }
 
     override suspend fun run() {
         val telemetry = currentTelemetry
         onUpdate.run()
 
-        for (activeContext in activePipelineContexts.toTypedArray()) {
-            if (!activeContext.isActive) {
-                activePipelineContexts.remove(activeContext)
+        if (activePipelineContexts.isNotEmpty()) {
+            for (activeContext in activePipelineContexts) {
+                if (!activeContext.isActive) {
+                    activePipelineContexts.remove(activeContext)
+                }
             }
         }
 
@@ -323,7 +327,11 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
             "processFrame"
         }
 
-        val inputMat = inputSourceManager.lastMatFromSource
+        val sourceMat = inputSourceManager.lastMatFromSource
+        if (sourceMat != null && !sourceMat.empty()) {
+            sourceMat.copyTo(pipelineInputMat)
+        }
+        val inputMat = if (sourceMat != null && !sourceMat.empty()) pipelineInputMat else null
 
         pipelineStatisticsCalculator.newPipelineFrameStart()
 
@@ -358,20 +366,20 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
                         if (isActive) {
                             pipelineFpsCounter.update()
 
-                            for (poster in pipelineOutputPosters.toTypedArray()) {
-                                try {
-                                    poster.post(
-                                        outputMat,
-                                        OpenCvViewport.FrameContext(
-                                            currentPipeline,
-                                            currentPipeline?.userContextForDrawHook
+                            if (pipelineOutputPosters.isNotEmpty()) {
+                                val frameContext = OpenCvViewport.FrameContext(
+                                    currentPipeline,
+                                    currentPipeline?.userContextForDrawHook
+                                )
+                                for (poster in pipelineOutputPosters) {
+                                    try {
+                                        poster.post(outputMat, frameContext)
+                                    } catch (ex: Exception) {
+                                        logger.error(
+                                            "Uncaught exception thrown while posting pipeline output Mat to poster",
+                                            ex
                                         )
-                                    )
-                                } catch (ex: Exception) {
-                                    logger.error(
-                                        "Uncaught exception thrown while posting pipeline output Mat to poster",
-                                        ex
-                                    )
+                                    }
                                 }
                             }
                         }

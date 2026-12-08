@@ -8,9 +8,9 @@ package com.github.serivesmejia.eocvsim.input.source
 import com.fasterxml.jackson.annotation.JsonAutoDetect
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.serivesmejia.eocvsim.input.InputSource
+import com.github.serivesmejia.eocvsim.input.SourceColorFormat
 import com.github.serivesmejia.eocvsim.util.InputFileFilter
 import com.github.serivesmejia.eocvsim.util.InputFileFilters
-import com.github.serivesmejia.eocvsim.util.fps.FpsLimiter
 import org.opencv.core.Mat
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
@@ -34,23 +34,22 @@ class VideoSource @JvmOverloads constructor(
     override val hasSlowInitialization: Boolean get() = true
 
     @Transient private var video: VideoCapture? = null
-
-    @Transient private val fpsLimiter = FpsLimiter(30.0)
-
-    @Transient private var lastFramePaused: MatRecycler.RecyclableMat? = null
+    @Transient private var capTimeNanos: Long = 0
     @Transient private var lastFrame: MatRecycler.RecyclableMat? = null
 
     @Transient private var initialized = false
 
     @Transient private var matRecycler: MatRecycler? = null
 
-    @Transient private var lastFramePosition = 0.0
-
-    @Transient private var capTimeNanos: Long = 0
+    @Transient private var videoFps = 30.0
+    @Transient private var nextFrameTimeNanos = 0L
 
     @Transient private val logger = LoggerFactory.getLogger(javaClass)
 
     override val sourceSize get() = size
+    override val outputFormat: SourceColorFormat get() = SourceColorFormat.BGR
+    override val hasNewFrame: Boolean
+        get() = !isPaused && initialized && (lastFrame == null || System.nanoTime() >= nextFrameTimeNanos)
 
     override fun init(): Boolean {
         if (initialized) return false
@@ -76,7 +75,9 @@ class VideoSource @JvmOverloads constructor(
             return false
         }
 
-        fpsLimiter.maxFPS = video!!.get(Videoio.CAP_PROP_FPS)
+        val fps = video!!.get(Videoio.CAP_PROP_FPS)
+        videoFps = if (fps > 0.0) fps else 30.0
+        nextFrameTimeNanos = 0L
 
         newFrame.release()
         matRecycler!!.returnMat(newFrame)
@@ -90,88 +91,70 @@ class VideoSource @JvmOverloads constructor(
         if (video?.isOpened == true) video!!.release()
 
         if (lastFrame?.isCheckedOut == true) lastFrame!!.returnMat()
-        if (lastFramePaused?.isCheckedOut == true) lastFramePaused!!.returnMat()
 
         matRecycler?.releaseAll()
 
         video = null
+        nextFrameTimeNanos = 0L
         initialized = false
     }
 
     override fun close() {
         if (video?.isOpened == true) video!!.release()
         if (lastFrame?.isCheckedOut == true) lastFrame!!.returnMat()
-
-        lastFramePaused?.let {
-            it.returnMat()
-            lastFramePaused = null
-        }
     }
 
     override fun update(): Mat? {
-        if (isPaused) {
-            return lastFramePaused
-        } else if (lastFramePaused != null) {
-            lastFramePaused!!.returnMat()
-            lastFramePaused = null
+        if (isPaused) return null
+
+        val now = System.nanoTime()
+        val periodNanos = (1_000_000_000.0 / videoFps).toLong()
+        if (lastFrame != null && now < nextFrameTimeNanos) {
+            return null
         }
 
-        try {
-            fpsLimiter.sync()
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        nextFrameTimeNanos = if (nextFrameTimeNanos == 0L || now - nextFrameTimeNanos > periodNanos) {
+            now + periodNanos
+        } else {
+            nextFrameTimeNanos + periodNanos
         }
 
         if (lastFrame == null) lastFrame = matRecycler?.takeMatOrNull()
-        if (video == null) return lastFrame
+        val dst = lastFrame ?: return null
+        if (video == null) return null
 
-        val newFrame = matRecycler?.takeMatOrNull() ?: return lastFrame
+        val newFrame = matRecycler?.takeMatOrNull() ?: return null
 
         video!!.read(newFrame)
-        capTimeNanos = System.nanoTime()
+        capTimeNanos = now
 
         if (newFrame.empty()) {
             newFrame.returnMat()
-            
+
             reset()
             init()
-            return lastFrame
+            return update()
         }
 
-        if (sourceSize.area() == 0.0) size = lastFrame!!.size()
+        if (sourceSize.area() == 0.0) size = newFrame.size()
 
-        Imgproc.cvtColor(newFrame, lastFrame, Imgproc.COLOR_BGR2RGB)
-        Imgproc.resize(lastFrame, lastFrame, sourceSize, 0.0, 0.0, Imgproc.INTER_AREA)
-
-        matRecycler?.returnMat(newFrame)
-
-        return lastFrame
-    }
-
-    override fun onPause() {
-        lastFrame?.release()
-
-        if (lastFramePaused == null) lastFramePaused = matRecycler?.takeMatOrNull()
-
-        video?.read(lastFramePaused)
-
-        lastFramePaused?.let {
-            Imgproc.cvtColor(it, it, Imgproc.COLOR_BGR2RGB)
-            Imgproc.resize(it, it, sourceSize, 0.0, 0.0, Imgproc.INTER_AREA)
+        val targetW = sourceSize.width.toInt()
+        val targetH = sourceSize.height.toInt()
+        if (targetW > 0 && targetH > 0 && (newFrame.width() != targetW || newFrame.height() != targetH)) {
+            Imgproc.resize(newFrame, dst, sourceSize, 0.0, 0.0, Imgproc.INTER_AREA)
+            matRecycler?.returnMat(newFrame)
+        } else {
+            newFrame.copyTo(dst)
+            matRecycler?.returnMat(newFrame)
         }
 
-        update()
-
-        lastFramePosition = video?.get(Videoio.CAP_PROP_POS_FRAMES) ?: 0.0
-
-        video?.release()
-        video = null
+        return dst
     }
+
+    override fun onPause() {}
 
     override fun onResume() {
-        video = VideoCapture()
-        video!!.open(videoPath)
-        video!!.set(Videoio.CAP_PROP_POS_FRAMES, lastFramePosition)
+        nextFrameTimeNanos = 0L
     }
 
     override fun internalCloneSource(): InputSource = VideoSource(videoPath, sourceSize)

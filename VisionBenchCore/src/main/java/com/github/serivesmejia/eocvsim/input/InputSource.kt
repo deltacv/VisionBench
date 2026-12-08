@@ -12,6 +12,14 @@ import org.koin.core.component.KoinComponent
 import org.opencv.core.Mat
 import org.opencv.core.Size
 
+enum class SourceColorFormat {
+    RGB,
+    RGBA,
+    BGR,
+    BGRA,
+    GRAY
+}
+
 @JsonAutoDetect(
     fieldVisibility = JsonAutoDetect.Visibility.NONE,
     getterVisibility = JsonAutoDetect.Visibility.NONE,
@@ -24,6 +32,8 @@ abstract class InputSource : Comparable<InputSource>, KoinComponent {
     // Computed property (no backing field) so Jackson field-based persistence only
     // stores the actual source state and does not capture derived values.
     open val hasSlowInitialization: Boolean get() = false
+    open val outputFormat: SourceColorFormat get() = SourceColorFormat.RGB
+    open val hasNewFrame: Boolean get() = true
 
     @Transient var isDefault = false
 

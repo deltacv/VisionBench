@@ -5,7 +5,6 @@
 
 package org.deltacv.vision.external
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import org.deltacv.common.image.MatPoster
 import org.jetbrains.skia.Bitmap as SkiaBitmap
@@ -29,7 +28,8 @@ import org.slf4j.LoggerFactory
 /**
  * Headless [OpenCvViewport] backed by a CPU raster Skia [Surface] instead of Swing/AWT [SkiaLayer].
  * Renders OpenCV frames and [RenderHook] / Skiko overlays offscreen on demand only when at least one
- * [MatPoster] is attached.
+ * [MatPoster] is attached, offloading Skia rasterization + readback to a single conflating worker thread
+ * so the pipeline loop is never blocked.
  */
 class OffscreenSkiaOpenCvViewport(
     private var size: Size,
@@ -65,7 +65,18 @@ class OffscreenSkiaOpenCvViewport(
     private var surface: Surface? = null
     private var skiaBitmap: SkiaBitmap? = null
     private var skiaImageInfo: ImageInfo? = null
+    private var pixelBuffer: ByteArray? = null
+    private var tmpMat: Mat? = null
     private var outputRecycler: MatRecycler? = null
+
+    // Conflating 1-frame async render queue so Skia never stalls the pipeline thread
+    private val renderLock = Object()
+    private var pendingInputMat: Mat? = null
+    private var pendingUserContext: Any = Unit
+    private var hasPendingFrame = false
+    @Volatile
+    private var workerRunning = false
+    private var workerThread: Thread? = null
 
     var dark: Boolean = false
 
@@ -73,6 +84,41 @@ class OffscreenSkiaOpenCvViewport(
         if (isInitialized) return
         isInitialized = true
         setSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
+        startWorker()
+    }
+
+    private fun startWorker() {
+        if (workerRunning) return
+        workerRunning = true
+        workerThread = Thread({
+            val localMat = Mat()
+            while (workerRunning) {
+                var ctx: Any = Unit
+                var gotFrame = false
+                synchronized(renderLock) {
+                    while (workerRunning && !hasPendingFrame) {
+                        try {
+                            renderLock.wait(200)
+                        } catch (_: InterruptedException) {
+                            if (!workerRunning) break
+                        }
+                    }
+                    if (workerRunning && hasPendingFrame) {
+                        pendingInputMat?.copyTo(localMat)
+                        ctx = pendingUserContext
+                        hasPendingFrame = false
+                        gotFrame = true
+                    }
+                }
+                if (gotFrame && !localMat.empty()) {
+                    renderAndDispatch(localMat, ctx)
+                }
+            }
+            localMat.release()
+        }, "OffscreenSkiaViewport-Worker").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     fun attachOutputPoster(poster: MatPoster) {
@@ -91,21 +137,27 @@ class OffscreenSkiaOpenCvViewport(
 
     override fun setSize(width: Int, height: Int) {
         synchronized(syncObj) {
-            check(internalRenderingState == RenderingState.STOPPED) {
-                "Cannot set size while renderer is active!"
-            }
-
             val safeW = width.coerceAtLeast(1)
             val safeH = height.coerceAtLeast(1)
+            if (isInitialized && surface != null && safeW == size.width.toInt() && safeH == size.height.toInt()) {
+                return
+            }
+
             size = Size(safeW.toDouble(), safeH.toDouble())
 
             surface?.close()
             skiaBitmap?.close()
+            tmpMat?.release()
+
             val info = ImageInfo(safeW, safeH, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)
             surface = Surface.makeRasterN32Premul(safeW, safeH)
             skiaBitmap = SkiaBitmap().apply { allocPixels(info) }
             skiaImageInfo = info
-            outputRecycler = MatRecycler(4)
+            pixelBuffer = ByteArray(safeW * safeH * 4)
+            tmpMat = Mat(safeH, safeW, CvType.CV_8UC4)
+            if (outputRecycler == null) {
+                outputRecycler = MatRecycler(4)
+            }
             checkState()
         }
     }
@@ -144,11 +196,23 @@ class OffscreenSkiaOpenCvViewport(
 
     fun dispose() {
         deactivate()
+        workerRunning = false
+        synchronized(renderLock) {
+            renderLock.notifyAll()
+            pendingInputMat?.release()
+            pendingInputMat = null
+        }
+        workerThread?.interrupt()
+        workerThread = null
+
         synchronized(syncObj) {
             surface?.close()
             skiaBitmap?.close()
+            tmpMat?.release()
             surface = null
             skiaBitmap = null
+            tmpMat = null
+            pixelBuffer = null
             skiaImageInfo = null
         }
     }
@@ -169,6 +233,23 @@ class OffscreenSkiaOpenCvViewport(
     }
 
     override fun post(mat: Mat, userContext: Any) {
+        if (internalRenderingState != RenderingState.ACTIVE || mat.empty()) return
+        synchronized(outputPosters) {
+            if (outputPosters.isEmpty()) return
+        }
+
+        synchronized(renderLock) {
+            if (pendingInputMat == null) {
+                pendingInputMat = Mat()
+            }
+            mat.copyTo(pendingInputMat)
+            pendingUserContext = userContext
+            hasPendingFrame = true
+            renderLock.notifyAll()
+        }
+    }
+
+    private fun renderAndDispatch(mat: Mat, userContext: Any) {
         val postersSnapshot: List<MatPoster>
         synchronized(outputPosters) {
             if (outputPosters.isEmpty()) return
@@ -177,9 +258,17 @@ class OffscreenSkiaOpenCvViewport(
 
         synchronized(syncObj) {
             if (internalRenderingState != RenderingState.ACTIVE || mat.empty()) return
+
+            // Match surface size to the incoming frame to avoid upscaling to 1080x720 with white borders
+            if (mat.width() != size.width.toInt() || mat.height() != size.height.toInt()) {
+                setSize(mat.width(), mat.height())
+            }
+
             val rasterSurface = surface ?: return
             val bmp = skiaBitmap ?: return
             val info = skiaImageInfo ?: return
+            val buf = pixelBuffer ?: return
+            val tmp = tmpMat ?: return
             val recycler = outputRecycler ?: return
 
             val canvas = Canvas(rasterSurface.canvas, rasterSurface.width, rasterSurface.height)
@@ -188,17 +277,21 @@ class OffscreenSkiaOpenCvViewport(
             renderer.render(mat, canvas, renderHook, userContext)
 
             if (rasterSurface.readPixels(bmp, 0, 0)) {
-                val pixels = bmp.readPixels(info, info.width * 4, 0, 0) ?: return
+                val read = bmp.readPixels(info, info.width * 4, 0, 0)
+                if (read != null) {
+                    val copyLen = minOf(read.size, buf.size)
+                    System.arraycopy(read, 0, buf, 0, copyLen)
+                } else {
+                    return
+                }
                 val outMat = recycler.takeMatOrNull() ?: return
-                val tmpMat = Mat(info.height, info.width, CvType.CV_8UC4)
                 try {
-                    tmpMat.put(0, 0, pixels)
-                    Imgproc.cvtColor(tmpMat, outMat, Imgproc.COLOR_BGRA2RGBA)
+                    tmp.put(0, 0, buf)
+                    Imgproc.cvtColor(tmp, outMat, Imgproc.COLOR_BGRA2RGBA)
                     for (poster in postersSnapshot) {
                         poster.post(outMat, userContext)
                     }
                 } finally {
-                    tmpMat.release()
                     recycler.returnMat(outMat)
                 }
             }

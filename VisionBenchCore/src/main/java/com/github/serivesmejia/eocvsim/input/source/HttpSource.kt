@@ -9,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.serivesmejia.eocvsim.input.InputSource
 import com.github.serivesmejia.eocvsim.input.InputSourceInitializer
+import com.github.serivesmejia.eocvsim.input.SourceColorFormat
 import com.github.serivesmejia.eocvsim.util.InputFileFilter
 import com.github.serivesmejia.eocvsim.config.ConfigManager
 import org.deltacv.common.util.loggerForThis
@@ -37,11 +38,23 @@ class HttpSource @JvmOverloads constructor (
 
     @Transient private var cvSink: CvSink? = null
 
-    @Transient private var lastFrame = Mat()
+    @Transient private var grabFrame = Mat()
+    @Transient private var frontFrame = Mat()
+    @Transient private var outFrame = Mat()
+    @Transient private val frameLock = Any()
+    @Transient @Volatile private var frameReady = false
+    @Transient @Volatile private var stopCapture = false
+    @Transient private var captureThread: Thread? = null
     @Transient private var initialized = false
-    @Transient private var capTimeNanos: Long = 0
+    @Transient @Volatile private var capTimeNanos: Long = 0
     private val configManager: ConfigManager by inject()
     private val logger by loggerForThis()
+
+    override val outputFormat: SourceColorFormat
+        get() = SourceColorFormat.BGR
+
+    override val hasNewFrame: Boolean
+        get() = !isPaused && frameReady
 
     override fun init(): Boolean {
         try {
@@ -60,53 +73,82 @@ class HttpSource @JvmOverloads constructor (
             return false
         }
 
-        val ok = cvSink!!.grabFrame(lastFrame, configManager.config.webcamOpenTimeoutSec)
-        if (ok == 0L || lastFrame.empty()) {
+        val ok = cvSink!!.grabFrame(frontFrame, configManager.config.webcamOpenTimeoutSec)
+        if (ok == 0L || frontFrame.empty()) {
             logger.error("Failed to grab frame from HTTP camera: ${cvSink!!.error}")
+            teardown()
             return false
         }
 
         logger.info("HttpSource initialized")
         initialized = true
+        frameReady = true
+        capTimeNanos = System.nanoTime()
+        startCaptureThread()
         return true
     }
 
+    private fun startCaptureThread() {
+        stopCapture = false
+        captureThread = Thread({
+            while (!stopCapture && initialized) {
+                val sink = cvSink ?: break
+                val ok = sink.grabFrame(grabFrame, configManager.config.webcamNewFrameTimeoutSec)
+                if (ok != 0L && !grabFrame.empty() && !isPaused) {
+                    synchronized(frameLock) {
+                        val tmp = frontFrame
+                        frontFrame = grabFrame
+                        grabFrame = tmp
+                        capTimeNanos = System.nanoTime()
+                        frameReady = true
+                    }
+                }
+            }
+        }, "HttpSource-Capture").apply {
+            isDaemon = true
+            start()
+        }
+    }
 
     override fun update(): Mat? {
-        if (!initialized) return null
+        if (!initialized || isPaused) return null
 
-        val ok = cvSink?.grabFrame(lastFrame, configManager.config.webcamNewFrameTimeoutSec) ?: 0L
-
-        if (ok == 0L || lastFrame.empty()) {
-            return null
+        synchronized(frameLock) {
+            if (!frameReady) return null
+            val tmp = outFrame
+            outFrame = frontFrame
+            frontFrame = tmp
+            frameReady = false
+            return outFrame
         }
-        capTimeNanos = System.nanoTime()
-        Imgproc.cvtColor(lastFrame, lastFrame, Imgproc.COLOR_BGR2RGBA)
-        return lastFrame
     }
 
     override fun reset() {
         if (!initialized) return
+        teardown()
+        synchronized(frameLock) {
+            grabFrame.release()
+            frontFrame.release()
+            outFrame.release()
+            frameReady = false
+        }
+        initialized = false
+    }
+
+    override fun close() = teardown()
+
+    override fun onPause() {}
+
+    override fun onResume() {}
+
+    private fun teardown() {
+        stopCapture = true
+        captureThread?.interrupt()
         cvSink?.close()
         cvSink = null
         camera?.close()
         camera = null
-        lastFrame.release()
-        initialized = false
-    }
-
-    override fun close() {
-        cvSink?.close()
-        camera?.close()
-    }
-
-    override fun onPause() {
-        cvSink?.close()
-        camera?.close()
-    }
-
-    override fun onResume() {
-        InputSourceInitializer.runWithTimeout(this) { init() }
+        captureThread = null
     }
 
     override fun internalCloneSource(): InputSource = HttpSource(url)

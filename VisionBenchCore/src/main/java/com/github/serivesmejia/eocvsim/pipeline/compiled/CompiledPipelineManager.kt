@@ -59,6 +59,7 @@ class CompiledPipelineManager : PhaseOrchestrableBase(), KoinComponent {
         val JARS_OUTPUT_FOLDER    = File(COMPILER_FOLDER, File.separator + "out_jars").mkdirLazy()
 
         val PIPELINES_OUTPUT_JAR  = File(JARS_OUTPUT_FOLDER, File.separator + "pipelines.jar")
+        val WORKSPACE_STAMP_FILE  = File(COMPILER_FOLDER, File.separator + "workspace.stamp")
     }
 
     val logger by loggerForThis()
@@ -82,11 +83,30 @@ class CompiledPipelineManager : PhaseOrchestrableBase(), KoinComponent {
     override suspend fun init() {
         logger.info("Initializing...")
 
-        asyncBuild()
+        val currentStamp = computeWorkspaceStamp()
+        if (PIPELINES_OUTPUT_JAR.exists() && WORKSPACE_STAMP_FILE.exists() && WORKSPACE_STAMP_FILE.readText() == currentStamp) {
+            logger.info("Workspace unchanged, loading cached pipelines.jar without recompiling")
+            loadFromPipelinesJar()
+            lastBuildResult = PipelineCompileResult(PipelineCompileStatus.SUCCESS, "Loaded cached pipelines.jar")
+            lastBuildOutputMessage = "Loaded cached pipelines.jar"
+            onBuildEnd.callRightAway = EventHandler.CallRightAway.InPlace
+            onBuildEnd.run()
+        } else {
+            asyncBuild()
+        }
 
         workspaceManager.onWorkspaceChange {
             asyncBuild()
         }
+    }
+
+    private fun computeWorkspaceStamp(): String {
+        val wsPath = workspaceManager.workspaceFile.absolutePath
+        val srcFiles = workspaceManager.sourceFiles
+        val resFiles = workspaceManager.resourceFiles
+        val maxSrcMod = srcFiles.maxOfOrNull { it.lastModified() } ?: 0L
+        val maxResMod = resFiles.maxOfOrNull { it.lastModified() } ?: 0L
+        return "$wsPath|${srcFiles.size}:$maxSrcMod|${resFiles.size}:$maxResMod"
     }
 
     override suspend fun run() { }
@@ -143,6 +163,7 @@ class CompiledPipelineManager : PhaseOrchestrableBase(), KoinComponent {
 
         lastBuildOutputMessage = when(result.status) {
             PipelineCompileStatus.SUCCESS -> {
+                WORKSPACE_STAMP_FILE.writeText(computeWorkspaceStamp())
                 loadFromPipelinesJar()
                 "Build successful $messageEnd"
             }

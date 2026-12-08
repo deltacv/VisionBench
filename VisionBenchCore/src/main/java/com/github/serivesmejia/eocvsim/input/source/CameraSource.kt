@@ -9,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.serivesmejia.eocvsim.input.InputSource
 import com.github.serivesmejia.eocvsim.input.InputSourceInitializer
+import com.github.serivesmejia.eocvsim.input.SourceColorFormat
 import com.github.serivesmejia.eocvsim.util.InputFileFilter
 import com.github.serivesmejia.eocvsim.config.ConfigManager
 import org.deltacv.common.util.loggerForThis
@@ -49,10 +50,16 @@ class CameraSource : InputSource, KoinComponent {
         private set
 
     @Transient private var cvSink: CvSink? = null
-    @Transient private var lastFrame = Mat()
+    @Transient private var grabFrame = Mat()
+    @Transient private var frontFrame = Mat()
+    @Transient private var outFrame = Mat()
+    @Transient private val frameLock = Any()
+    @Transient @Volatile private var frameReady = false
+    @Transient @Volatile private var stopCapture = false
+    @Transient private var captureThread: Thread? = null
     @Transient private var initialized = false
     @Transient var isLegacyByIndex = false
-    @Transient private var capTimeNanos = 0L
+    @Transient @Volatile private var capTimeNanos = 0L
 
     private val configManager: ConfigManager by inject()
     private val logger by loggerForThis()
@@ -95,6 +102,12 @@ class CameraSource : InputSource, KoinComponent {
 
     override val sourceSize: Size
         get() = videoMode?.let { Size(it.width.toDouble(), it.height.toDouble()) } ?: Size()
+
+    override val outputFormat: SourceColorFormat
+        get() = SourceColorFormat.BGR
+
+    override val hasNewFrame: Boolean
+        get() = !isPaused && frameReady
 
     override fun init(): Boolean {
         if (initialized) return false
@@ -151,50 +164,80 @@ class CameraSource : InputSource, KoinComponent {
             it.source = camera
         }
 
-        if (cvSink!!.grabFrame(lastFrame, configManager.config.webcamOpenTimeoutSec) == 0L || lastFrame.empty()) {
+        if (cvSink!!.grabFrame(frontFrame, configManager.config.webcamOpenTimeoutSec) == 0L || frontFrame.empty()) {
             logger.error("Failed to open camera: ${cvSink!!.error}")
+            teardown()
             return false
         }
 
+        frameReady = true
+        capTimeNanos = System.nanoTime()
         currentWebcamIndex = cameraPortIndex
+        startCaptureThread()
         return true
+    }
+
+    private fun startCaptureThread() {
+        stopCapture = false
+        captureThread = Thread({
+            while (!stopCapture && initialized) {
+                val sink = cvSink ?: break
+                val ts = sink.grabFrame(grabFrame, configManager.config.webcamNewFrameTimeoutSec)
+                if (ts != 0L && !grabFrame.empty() && !isPaused) {
+                    synchronized(frameLock) {
+                        val tmp = frontFrame
+                        frontFrame = grabFrame
+                        grabFrame = tmp
+                        capTimeNanos = ts
+                        frameReady = true
+                    }
+                }
+            }
+        }, "CameraSource-Capture-$cameraPortIndex").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     override fun reset() {
         if (!initialized) return
         teardown()
-        lastFrame.release()
+        synchronized(frameLock) {
+            grabFrame.release()
+            frontFrame.release()
+            outFrame.release()
+            frameReady = false
+        }
         initialized = false
     }
 
     override fun close() = teardown()
 
-    override fun update(): Mat {
-        if (isPaused) return lastFrame
+    override fun update(): Mat? {
+        if (isPaused) return null
 
-        capTimeNanos = cvSink?.grabFrame(lastFrame, configManager.config.webcamNewFrameTimeoutSec) ?: 0L
-
-        if (capTimeNanos != 0L && !lastFrame.empty()) {
-            Imgproc.cvtColor(lastFrame, lastFrame, Imgproc.COLOR_BGR2RGBA)
+        synchronized(frameLock) {
+            if (!frameReady) return null
+            val tmp = outFrame
+            outFrame = frontFrame
+            frontFrame = tmp
+            frameReady = false
+            return outFrame
         }
-
-        return lastFrame
     }
 
-    override fun onPause() {
-        cvSink?.grabFrame(lastFrame, configManager.config.webcamNewFrameTimeoutSec)
-        teardown()
-    }
+    override fun onPause() {}
 
-    override fun onResume() {
-        InputSourceInitializer.runWithTimeout(this) { init() }
-    }
+    override fun onResume() {}
 
     private fun teardown() {
+        stopCapture = true
+        captureThread?.interrupt()
         cvSink?.close()
         cvSink = null
         camera?.close()
         camera = null
+        captureThread = null
         currentWebcamIndex = -1
     }
 
