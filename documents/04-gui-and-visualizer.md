@@ -4,7 +4,7 @@
 
 The GUI subsystem is the desktop shell around the simulator. It is responsible for the user-facing window, viewport display, control panels, dialogs, and interaction points that let a user select sources, choose pipelines, tune variables, and inspect runtime output.
 
-The main implementation is `Visualizer.kt`, but the subsystem also includes related UI components in packages such as:
+The main implementation is `VisionBenchDesktop/src/main/java/com/github/serivesmejia/eocvsim/gui/Visualizer.kt`, and the desktop subsystem also includes related UI components in `VisionBenchDesktop/src/main/java/com/github/serivesmejia/eocvsim/` packages such as:
 
 - `gui/component/visualizer/`
 - `gui/component/tuner/`
@@ -15,7 +15,7 @@ This is one of the most visible parts of the app because it is where the actual 
 
 ## The `Visualizer` class
 
-`Visualizer` is the main Swing host. It extends `PhaseOrchestrableBase` and participates in the app lifecycle, which means it has explicit init and teardown behavior and is created as a managed runtime component.
+`Visualizer` is the main Swing host. It extends `OrchestrableSubsystemBase` and participates in the app lifecycle, which means it has explicit init and teardown behavior and is created as a managed runtime component.
 
 It owns and builds the primary application window, including:
 
@@ -31,12 +31,11 @@ The visualizer gathers runtime dependencies from Koin, including the config mana
 
 ## Viewport and rendering setup
 
-The visualizer creates a `SwingOpenCvViewport` from the `Vision` module:
+`DesktopModule.kt` provides a singleton `SwingOpenCvViewport` from the `Vision` module (bound to `OpenCvViewport`), which `Visualizer` injects and attaches to the frame:
 
-- `viewport` is instantiated with a default size and descriptor string
-- the FPS meter descriptor is used to generate the overlay label text
-- the viewport is initialized and styled based on theme
-- the FPS meter is enabled or disabled according to config
+- `viewport` is instantiated in `eocvSimDesktopModule` with a default size (`1080x720`) and descriptor string
+- `Visualizer` initializes and styles the viewport based on theme
+- the FPS meter is enabled or disabled according to `config.showFpsMeter`
 
 This viewport is the place where live image output, pipeline overlay, and timing statistics are visible. It is also the target of the active pipeline’s output publishing.
 

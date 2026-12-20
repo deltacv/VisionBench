@@ -40,7 +40,7 @@ class PipelineSnapshot(val virtualReflectContext: VirtualReflectContext, filter:
         logger.info("Taken snapshot of pipeline ${pipelineClass.name}")
     }
 
-    fun transferTo(otherPipeline: OpenCvPipeline,
+    fun transferTo(otherPipeline: Any,
                    lastInitialPipelineSnapshot: PipelineSnapshot? = null) {
         if(pipelineClass.name != otherPipeline::class.java.name) return
 

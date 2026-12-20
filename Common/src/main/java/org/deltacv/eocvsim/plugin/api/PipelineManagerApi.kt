@@ -103,10 +103,10 @@ abstract class PipelineManagerApi(owner: EOCVSimPlugin) : Api(owner) {
     abstract val pipelines: List<PipelineData>
 
     /** Previously active pipeline instance, if any. */
-    abstract val previousPipelineInstance: OpenCvPipeline?
+    abstract val previousPipelineInstance: org.deltacv.visionbench.pipeline.VisionBenchPipeline?
 
     /** Currently active pipeline instance, if any. */
-    abstract val currentPipelineInstance: OpenCvPipeline?
+    abstract val currentPipelineInstance: org.deltacv.visionbench.pipeline.VisionBenchPipeline?
 
     /** Metadata for the currently active pipeline. */
     abstract val currentPipelineData: PipelineData?

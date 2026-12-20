@@ -12,6 +12,7 @@ import com.github.serivesmejia.eocvsim.pipeline.compiled.CompiledPipelineManager
 import com.github.serivesmejia.eocvsim.pipeline.handler.PipelineHandler
 import com.github.serivesmejia.eocvsim.pipeline.instantiator.DefaultPipelineInstantiator
 import com.github.serivesmejia.eocvsim.pipeline.instantiator.PipelineInstantiator
+import com.github.serivesmejia.eocvsim.pipeline.instantiator.VisionBenchPipelineInstantiator
 import com.github.serivesmejia.eocvsim.pipeline.instantiator.processor.ProcessorInstantiator
 import com.github.serivesmejia.eocvsim.pipeline.util.PipelineExceptionTracker
 import com.github.serivesmejia.eocvsim.pipeline.util.PipelineSnapshot
@@ -23,7 +24,7 @@ import com.github.serivesmejia.eocvsim.util.SysUtil
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import com.github.serivesmejia.eocvsim.util.orchestration.initDependency
 import com.github.serivesmejia.eocvsim.util.orchestration.runDependency
-import com.github.serivesmejia.eocvsim.util.orchestration.PhaseOrchestrableBase
+import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
 import com.github.serivesmejia.eocvsim.util.fps.FpsCounter
 import org.deltacv.common.image.MatPoster
 import org.deltacv.common.pipeline.PipelineStatisticsCalculator
@@ -38,28 +39,36 @@ import org.firstinspires.ftc.vision.VisionProcessor
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
+import org.deltacv.visionbench.pipeline.FrameContext
+import org.deltacv.visionbench.pipeline.VisionBenchPipeline
 import org.opencv.core.Mat
 import org.openftc.easyopencv.OpenCvPipeline
+import org.openftc.easyopencv.OpenCvPipelineWrapper
 import org.openftc.easyopencv.OpenCvViewport
-import org.openftc.easyopencv.processFrameInternal
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.roundToLong
 
 @OptIn(DelicateCoroutinesApi::class)
-class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
+class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
 
     private val params: EOCVSim.Parameters by inject()
 
-    private val classpathScan: InitClasspathScan by initDependency<InitClasspathScan>(inject())
+    private val classpathScan: InitClasspathScan by inject()
 
     private val configManager: ConfigManager by inject()
-    private val inputSourceManager: InputSourceManager by runDependency<InputSourceManager>(inject())
+    private val inputSourceManager: InputSourceManager by inject()
     val pipelineStatisticsCalculator: PipelineStatisticsCalculator by inject()
 
     private val onMainUpdate: EventHandler by inject(named("onMainLoop"))
     private val scope: CoroutineScope by inject()
 
-    val compiledPipelineManager: CompiledPipelineManager by initDependency<CompiledPipelineManager>(inject())
+    val compiledPipelineManager: CompiledPipelineManager by inject()
+
+    init {
+        initDependency<InitClasspathScan>()
+        initDependency<CompiledPipelineManager>()
+        runDependency<InputSourceManager>()
+    }
 
     companion object {
         var staticSnapshot: PipelineSnapshot? = null
@@ -106,8 +115,11 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
     val pipelines = ArrayList<PipelineData>()
 
     @Volatile
-    var currentPipeline: OpenCvPipeline? = null
+    var currentPipeline: VisionBenchPipeline? = null
         private set
+
+    val currentUnwrappedPipeline: Any?
+        get() = (currentPipeline as? OpenCvPipelineWrapper)?.pipeline ?: currentPipeline
 
     @Volatile
     var currentPipelineData: PipelineData? = null
@@ -124,7 +136,7 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
         private set
 
     @Volatile
-    var previousPipeline: OpenCvPipeline? = null
+    var previousPipeline: VisionBenchPipeline? = null
         private set
 
     val activePipelineContexts = java.util.concurrent.CopyOnWriteArrayList<ExecutorCoroutineDispatcher>()
@@ -197,7 +209,9 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
 
         logger.info("Found " + pipelines.size + " pipeline(s)")
 
-        // add instantiator for OpenCvPipeline
+        // add instantiator for VisionBenchPipeline (first-class, BGR native)
+        addInstantiator(VisionBenchPipeline::class.java, VisionBenchPipelineInstantiator)
+        // add instantiator for OpenCvPipeline (wrapped in OpenCvPipelineWrapper)
         addInstantiator(OpenCvPipeline::class.java, DefaultPipelineInstantiator)
         // add instantiator for VisionProcessor (wraps a VisionProcessor around an OpenCvPipeline)
         addInstantiator(VisionProcessor::class.java, ProcessorInstantiator)
@@ -358,7 +372,10 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
 
                     pipelineStatisticsCalculator.beforeProcessFrame()
 
-                    val pipelineResult = currentPipeline?.processFrameInternal(inputMat)
+                    val frameCtx = FrameContext(
+                        inputSourceManager.currentInputSource?.captureTimeNanos ?: System.nanoTime()
+                    )
+                    val pipelineResult = currentPipeline?.processInternal(inputMat, frameCtx)
 
                     pipelineStatisticsCalculator.afterProcessFrame()
 
@@ -368,8 +385,8 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
 
                             if (pipelineOutputPosters.isNotEmpty()) {
                                 val frameContext = OpenCvViewport.FrameContext(
-                                    currentPipeline,
-                                    currentPipeline?.userContextForDrawHook
+                                    frameCtx.overlayActions,
+                                    currentPipeline !is OpenCvPipelineWrapper
                                 )
                                 for (poster in pipelineOutputPosters) {
                                     try {
@@ -449,8 +466,6 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
         }
     }
 
-    override suspend fun destroy() { }
-
     private fun updateExceptionTracker(ex: Throwable? = null) {
         pipelineExceptionTracker.update(
             currentPipelineData ?: return, ex
@@ -458,12 +473,13 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
     }
 
     fun callViewportTapped() = currentPipeline?.let { pipeline -> //run only if our pipeline is not null
+        if (pipeline !is OpenCvPipelineWrapper) return@let
         if (paused) requestSetPaused(false)
 
         //similar to pipeline processFrame, call the user function in the background
         //and wait for some X timeout for the user to finisih doing what it has to do.
         val viewportTappedJob = scope.launch(currentPipelineContext ?: EmptyCoroutineContext) {
-            pipeline.onViewportTapped()
+            pipeline.pipeline.onViewportTapped()
         }
 
         val configTimeoutMs = configManager.config.pipelineTimeout.ms
@@ -560,7 +576,7 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
             if (pipeline.source == source) {
                 pipelines.remove(pipeline)
 
-                if (currentPipeline != null && currentPipeline!!::class.java == pipeline.clazz) {
+                if (currentPipeline != null && (reflectTarget?.javaClass == pipeline.clazz || currentPipeline!!::class.java == pipeline.clazz)) {
                     if (changeToDefaultIfRemoved)
                         requestChangePipeline(0) //change to default pipeline if the current pipeline was deleted
                 }
@@ -637,7 +653,7 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
             snap
         } else snap
 
-        if (applyStaticSnapshot) staticSnapshot?.transferTo(currentPipeline!!)
+        if (applyStaticSnapshot) staticSnapshot?.transferTo(reflectTarget!!)
 
         currentPipelineContext?.close()
         currentPipelineContext = newSingleThreadContext("Pipeline-$currentPipelineName")
@@ -739,8 +755,8 @@ class PipelineManager : PhaseOrchestrableBase(), KoinComponent {
     }
 
     fun applyLatestSnapshot() {
-        if (currentPipeline != null && latestSnapshot != null) {
-            latestSnapshot!!.transferTo(currentPipeline!!, lastInitialSnapshot)
+        if (reflectTarget != null && latestSnapshot != null) {
+            latestSnapshot!!.transferTo(reflectTarget!!, lastInitialSnapshot)
         }
     }
 

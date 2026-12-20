@@ -265,7 +265,8 @@ public class OpenCvViewRenderer
 
         //Convert that Mat to a bitmap we can render
         try {
-            Utils.matToBitmap(mat, bitmapFromMat, false);
+            boolean isBgr = (userCtx instanceof OpenCvViewport.FrameContext) && ((OpenCvViewport.FrameContext) userCtx).isBgr;
+            Utils.matToBitmap(mat, bitmapFromMat, false, isBgr);
         } catch(Exception ex) {
             logger.warn("Failed to convert Mat to Bitmap", ex);
             return;

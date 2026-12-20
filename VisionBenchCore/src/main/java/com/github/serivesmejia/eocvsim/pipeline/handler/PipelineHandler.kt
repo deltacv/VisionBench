@@ -6,8 +6,8 @@
 package com.github.serivesmejia.eocvsim.pipeline.handler
 
 import com.github.serivesmejia.eocvsim.input.InputSource
+import org.deltacv.visionbench.pipeline.VisionBenchPipeline
 import org.firstinspires.ftc.robotcore.external.Telemetry
-import org.openftc.easyopencv.OpenCvPipeline
 
 interface PipelineHandler {
 
@@ -19,6 +19,6 @@ interface PipelineHandler {
 
     fun onException()
 
-    fun onChange(beforePipeline: OpenCvPipeline?, newPipeline: OpenCvPipeline, telemetry: Telemetry)
+    fun onChange(beforePipeline: VisionBenchPipeline?, newPipeline: VisionBenchPipeline, telemetry: Telemetry)
 
 }

@@ -1,12 +1,14 @@
-# EOCV-Sim Architecture Documentation
+# VisionBench (EOCV-Sim) Architecture Documentation
 
-This directory contains subsystem guides for the project’s major runtime areas. The codebase is a multi-module Java/Kotlin application built around a desktop Swing UI, an OpenCV pipeline engine, a workspace-based development flow, and a plugin/security extension layer.
+This directory contains subsystem guides for the project’s major runtime areas. The codebase is a multi-module Java/Kotlin application built around a headless OpenCV pipeline engine (`VisionBenchCore`), a desktop Swing UI (`VisionBenchDesktop`), an embedded Javalin + SvelteKit web server (`VisionBenchServer`), a workspace-based development flow, and a plugin/security extension layer.
 
 ## Repository structure
 
-- `../VisionBench/` — main simulator application module
-- `Common/` — shared orchestration and utility libraries
-- `Vision/` — OpenCV rendering and viewport adaptation layer
+- `VisionBenchCore/` — core simulator engine, configuration, input sources, workspaces, live tuning, plugins, and pipeline runtime
+- `VisionBenchDesktop/` — desktop Swing application (`Main.kt`, `Visualizer`, themes, dialogs, and embedded VisionGraph plugin)
+- `VisionBenchServer/` — headless Javalin HTTP/WebSocket + MJPEG server (`ServerMain.kt`) and SvelteKit frontend (`webapp/`)
+- `Common/` — shared orchestration (`Orchestrator`, `OrchestrableSubsystemBase`), `EventHandler`, statistics, and utility libraries
+- `Vision/` — OpenCV rendering (`SwingOpenCvViewport`, `OffscreenSkiaOpenCvViewport`) and EasyOpenCV/FTC compatibility layer
 - `TeamCode/` — sample FTC-style pipeline code and examples
 - `doc/` — additional project documentation and reference material
 
@@ -23,14 +25,15 @@ This directory contains subsystem guides for the project’s major runtime areas
 - [09-vision-and-common-libraries.md](./09-vision-and-common-libraries.md) — rendering layer and foundational shared libraries
 - [10-runtime-utilities.md](./10-runtime-utilities.md) — event handling, lifecycle orchestration, and shared runtime infrastructure
 - [11-tunable-fields.md](./11-tunable-fields.md) — live pipeline tuning, reflection-driven field discovery, and the runtime editor system
+- [12-server-and-webapp.md](./12-server-and-webapp.md) — headless Javalin REST/WebSocket server, MJPEG streaming, NetworkTables bridge, and SvelteKit webapp
 
 ## Core execution path
 
 The runtime follows a consistent application flow:
 
-1. `Main.kt` launches the process.
-2. `Module.kt` creates the Koin dependency graph.
-3. `EOCVSim.start()` orchestrates the app lifecycle in phases.
+1. `Main.kt` (`VisionBenchDesktop`) or `ServerMain.kt` (`VisionBenchServer`) launches the process.
+2. Koin creates the dependency graph from `eocvSimEngineModule` (`EngineModule.kt`) combined with either `eocvSimDesktopModule` (`DesktopModule.kt`) or `eocvSimHeadlessModule`.
+3. `EOCVSim.start()` orchestrates the app lifecycle in phases via `Orchestrator`.
 4. Config is initialized and loaded from disk.
 5. The GUI is built and the viewport is prepared.
 6. Input sources and default workspaces are selected and initialized.
@@ -55,5 +58,6 @@ If you are new to the codebase, a practical reading order is:
 - `09-vision-and-common-libraries.md`
 - `10-runtime-utilities.md`
 - `11-tunable-fields.md`
+- `12-server-and-webapp.md`
 
 This order moves from overall architecture to runtime behavior and then to subsystems that depend on that runtime.

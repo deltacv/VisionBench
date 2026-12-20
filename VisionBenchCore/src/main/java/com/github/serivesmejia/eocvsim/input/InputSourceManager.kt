@@ -11,7 +11,7 @@ import com.github.serivesmejia.eocvsim.input.source.NullSource
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.util.SysUtil
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
-import com.github.serivesmejia.eocvsim.util.orchestration.PhaseOrchestrableBase
+import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
 import org.deltacv.common.util.loggerForThis
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -23,7 +23,7 @@ import org.opencv.imgproc.Imgproc
 import org.openftc.easyopencv.MatRecycler
 import java.io.IOException
 
-class InputSourceManager : PhaseOrchestrableBase(), KoinComponent {
+class InputSourceManager : OrchestrableSubsystemBase(), KoinComponent {
 
     private val pipelineManager: PipelineManager by inject()
     private val configManager: ConfigManager by inject()
@@ -62,7 +62,7 @@ class InputSourceManager : PhaseOrchestrableBase(), KoinComponent {
         matRecycler = MatRecycler(4)
 
         if (lastMatFromSource == null) {
-            lastMatFromSource = Mat(Size(640.0, 480.0), 24) // 24 is CV_8UC4 (RGBA)
+            lastMatFromSource = Mat(Size(640.0, 480.0), org.opencv.core.CvType.CV_8UC3) // BGR native
             lastMatFromSource!!.setTo(BLACK)
         }
 
@@ -126,15 +126,15 @@ class InputSourceManager : PhaseOrchestrableBase(), KoinComponent {
                 val nextMat = matRecycler.takeMatOrNull() ?: matRecycler.takeMatOrInterrupt()
 
                 when (currentSource.outputFormat) {
-                    SourceColorFormat.RGBA -> m.copyTo(nextMat)
-                    SourceColorFormat.BGR -> Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_BGR2RGBA)
-                    SourceColorFormat.BGRA -> Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_BGRA2RGBA)
-                    SourceColorFormat.GRAY -> Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_GRAY2RGBA)
+                    SourceColorFormat.BGR -> m.copyTo(nextMat)
+                    SourceColorFormat.RGBA -> Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_RGBA2BGR)
+                    SourceColorFormat.BGRA -> Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_BGRA2BGR)
+                    SourceColorFormat.GRAY -> Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_GRAY2BGR)
                     SourceColorFormat.RGB -> {
                         if (m.channels() == 4) {
-                            m.copyTo(nextMat)
+                            Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_RGBA2BGR)
                         } else {
-                            Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_RGB2RGBA)
+                            Imgproc.cvtColor(m, nextMat, Imgproc.COLOR_RGB2BGR)
                         }
                     }
                 }

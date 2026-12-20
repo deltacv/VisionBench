@@ -55,11 +55,15 @@ public class Utils {
      * @param premultiplyAlpha is a flag, that determines, whether the Mat needs to be converted to alpha premultiplied format (like Android keeps 'ARGB_8888' bitmaps); the flag is ignored for 'RGB_565' bitmaps.
      */
     public static void matToBitmap(Mat mat, Bitmap bmp, boolean premultiplyAlpha) {
+        matToBitmap(mat, bmp, premultiplyAlpha, false);
+    }
+
+    public static void matToBitmap(Mat mat, Bitmap bmp, boolean premultiplyAlpha, boolean isBgr) {
         if (mat == null)
             throw new IllegalArgumentException("mat == null");
         if (bmp == null)
             throw new IllegalArgumentException("bmp == null");
-        nMatToBitmap2(mat, bmp, premultiplyAlpha);
+        nMatToBitmap2(mat, bmp, premultiplyAlpha, isBgr);
     }
 
     /**
@@ -97,7 +101,7 @@ public class Utils {
 
     private static final ThreadLocal<WeakHashMap<Integer, byte[]>> m2bReusableBuffers = ThreadLocal.withInitial(WeakHashMap::new);
 
-    private static void nMatToBitmap2(Mat src, Bitmap b, boolean premultiplyAlpha) {
+    private static void nMatToBitmap2(Mat src, Bitmap b, boolean premultiplyAlpha, boolean isBgr) {
         Mat tmp;
 
         if(b.getConfig() == Bitmap.Config.ARGB_8888) {
@@ -107,7 +111,7 @@ public class Utils {
             {
                 Imgproc.cvtColor(src, tmp, Imgproc.COLOR_GRAY2BGRA);
             } else if(src.type() == CvType.CV_8UC3){
-                Imgproc.cvtColor(src, tmp, Imgproc.COLOR_RGB2BGRA);
+                Imgproc.cvtColor(src, tmp, isBgr ? Imgproc.COLOR_BGR2BGRA : Imgproc.COLOR_RGB2BGRA);
             } else if(src.type() == CvType.CV_8UC4){
                 if(premultiplyAlpha) Imgproc.cvtColor(src, tmp, Imgproc.COLOR_RGBA2mRGBA);
                 else Imgproc.cvtColor(src, tmp, Imgproc.COLOR_RGBA2BGRA);
@@ -119,7 +123,7 @@ public class Utils {
             {
                 Imgproc.cvtColor(src, tmp, Imgproc.COLOR_GRAY2BGR565);
             } else if(src.type() == CvType.CV_8UC3){
-                Imgproc.cvtColor(src, tmp, Imgproc.COLOR_RGB2BGR565);
+                Imgproc.cvtColor(src, tmp, isBgr ? Imgproc.COLOR_BGR2BGR565 : Imgproc.COLOR_RGB2BGR565);
             } else if(src.type() == CvType.CV_8UC4){
                 Imgproc.cvtColor(src, tmp, Imgproc.COLOR_RGBA2BGR565);
             }

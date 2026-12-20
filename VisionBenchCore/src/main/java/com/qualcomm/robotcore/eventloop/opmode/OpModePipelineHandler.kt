@@ -77,9 +77,10 @@ class OpModePipelineHandler(
      * It also calls the onStop event to notify any listeners
      * that the OpMode has stopped
      */
-    override fun onChange(beforePipeline: OpenCvPipeline?, newPipeline: OpenCvPipeline, telemetry: Telemetry) {
-        if(beforePipeline is OpMode) {
-            beforePipeline.forceStop()
+    override fun onChange(beforePipeline: org.deltacv.visionbench.pipeline.VisionBenchPipeline?, newPipeline: org.deltacv.visionbench.pipeline.VisionBenchPipeline, telemetry: Telemetry) {
+        val unwrappedBefore = (beforePipeline as? org.openftc.easyopencv.OpenCvPipelineWrapper)?.pipeline
+        if(unwrappedBefore is OpMode) {
+            unwrappedBefore.forceStop()
             onStop.run()
         }
 

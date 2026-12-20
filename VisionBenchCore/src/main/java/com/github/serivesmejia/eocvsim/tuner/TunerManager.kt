@@ -8,8 +8,9 @@ package com.github.serivesmejia.eocvsim.tuner
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.tuner.exception.CancelTunableFieldAddingException
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
-import com.github.serivesmejia.eocvsim.util.orchestration.PhaseOrchestrableBase
-import com.github.serivesmejia.eocvsim.util.orchestration.dependency
+import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
+import com.github.serivesmejia.eocvsim.util.orchestration.initDependency
+import com.github.serivesmejia.eocvsim.util.orchestration.runDependency
 import org.deltacv.common.util.loggerForThis
 import org.deltacv.eocvsim.virtualreflect.VirtualField
 import org.deltacv.eocvsim.virtualreflect.VirtualReflection
@@ -17,9 +18,14 @@ import org.deltacv.eocvsim.virtualreflect.jvm.JvmVirtualReflection
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
-class TunerManager : PhaseOrchestrableBase(), KoinComponent {
+class TunerManager : OrchestrableSubsystemBase(), KoinComponent {
 
-    private val pipelineManager: PipelineManager by dependency<PipelineManager>(inject())
+    private val pipelineManager: PipelineManager by inject()
+
+    init {
+        initDependency<PipelineManager>()
+        runDependency<PipelineManager>()
+    }
 
     val logger by loggerForThis()
 

@@ -2,7 +2,7 @@
 
 ## Entry points
 
-The process starts in `../VisionBench/src/main/java/com/github/serivesmejia/eocvsim/Main.kt`. This file is the JVM bootstrap layer. It does things that belong to app startup and platform integration rather than the business logic of the simulator itself, such as:
+The desktop/CLI process starts in `VisionBenchDesktop/src/main/java/com/github/serivesmejia/eocvsim/Main.kt`, and the headless server starts in `VisionBenchServer/src/main/java/com/github/serivesmejia/eocvsim/server/ServerMain.kt`. Both serve as the JVM bootstrap layer for startup and platform integration rather than the business logic of the simulator itself, such as:
 
 - setting Java 2D and desktop environment properties,
 - configuring OS-specific app naming for macOS,
@@ -13,16 +13,16 @@ This is the outer shell of the app. Most of the actual runtime behavior lives el
 
 ## The central runtime object
 
-The true app runtime is `EOCVSim` in `../VisionBench/src/main/java/com/github/serivesmejia/eocvsim/EOCVSim.kt`. It is the orchestration hub. The class resolves or owns references to the major subsystems:
+The true app runtime is `EOCVSim` in `VisionBenchCore/src/main/java/com/github/serivesmejia/eocvsim/EOCVSim.kt`. It is the orchestration hub. The class resolves or owns references to the core subsystems and UI ports:
 
 - `ConfigManager`
-- `Visualizer`
+- `OpenCvViewport` (Swing in desktop, `OffscreenSkiaOpenCvViewport` in headless/server)
+- `CrashReporter` and `StartupHooks` (desktop or headless implementations)
 - `InputSourceManager`
 - `PipelineManager`
 - `WorkspaceManager`
 - `PluginManager`
 - `RecordingManager`
-- `DialogFactory`
 - `TunerManager`
 - `Orchestrator`
 
@@ -45,29 +45,31 @@ The reason this class matters is that it is the place where the application is a
 
 This sequence matters because several subsystems depend on each other. For instance, the visualizer needs the config and input manager to be ready, and the workspace/pipeline systems need the UI to be present before source switching is enabled.
 
-## `Module.kt` and the dependency graph
+## `EngineModule.kt`, `DesktopModule.kt`, and the dependency graph
 
-The Koin module in `Module.kt` is how the app wires itself together. It registers singleton components like:
+The Koin modules in `VisionBenchCore/.../EngineModule.kt` (`eocvSimEngineModule`, `eocvSimHeadlessModule`) and `VisionBenchDesktop/.../DesktopModule.kt` (`eocvSimDesktopModule`, `eocvSimModule`) wire the application together. `eocvSimEngineModule` registers core singletons including:
 
 - `PipelineStatisticsCalculator`
+- `InitClasspathScan`
+- shared `CoroutineScope`
 - `ConfigManager`
 - `WorkspaceManager`
 - `PipelineManager`
-- `InputSourceManager`
-- `InputSourceInitializer`
+- `InputSourceManager` and `InputSourceInitializer`
 - `TunerManager`
 - `PluginManager`
 - `CompiledPipelineManager`
-- `Visualizer`
-- `DialogFactory`
 - `RecordingManager`
+- `EOCVSim`
 - `Orchestrator`
+
+UI-specific bindings (`Visualizer`, `DialogFactory`, `SwingOpenCvViewport`, `SwingCrashReporter`, `DesktopStartupHooks`, `VisualPluginOutputHandler`) are provided by `eocvSimDesktopModule`, while headless/server runs swap in `eocvSimHeadlessModule` (`OffscreenSkiaOpenCvViewport`, `HeadlessCrashReporter`, `HeadlessStartupHooks`, `HeadlessPluginOutputHandler`).
 
 This is a good example of the app’s architecture: services are provided centrally and then resolved via injection rather than created manually in many places.
 
 ## Lifecycle and orchestration
 
-The runtime makes use of the shared `Orchestrator` and `PhaseOrchestrableBase` abstractions. Subsystems are initialized in a consistent order and can be stopped cleanly when the app is shutting down.
+The runtime makes use of the shared `Orchestrator` and `OrchestrableSubsystemBase` abstractions. Subsystems are initialized in a consistent order and can be stopped cleanly when the app is shutting down.
 
 The major phases are conceptually:
 

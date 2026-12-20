@@ -5,63 +5,50 @@
 
 package com.github.serivesmejia.eocvsim.pipeline;
 
-import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.Rect;
-import android.graphics.Typeface;
-import org.firstinspires.ftc.robotcore.external.Telemetry;
-import org.opencv.core.*;
+import org.deltacv.visionbench.pipeline.FrameContext;
+import org.deltacv.visionbench.pipeline.VisionBenchPipeline;
+import org.jetbrains.skia.Color;
+import org.jetbrains.skia.Font;
+import org.jetbrains.skia.Paint;
+import org.jetbrains.skia.PaintMode;
+import org.jetbrains.skia.Rect;
+import org.opencv.core.Mat;
+import org.opencv.core.Size;
 import org.opencv.imgproc.Imgproc;
-import org.openftc.easyopencv.OpenCvPipeline;
 
-public class DefaultPipeline extends OpenCvPipeline {
+public class DefaultPipeline extends VisionBenchPipeline {
 
     public int blur = 0;
 
-    private Telemetry telemetry;
+    private final Paint boxPaint;
+    private final Paint textPaint;
+    private final Font font;
 
-    private Paint boxPaint;
-    private Paint textPaint;
-
-    public DefaultPipeline(Telemetry telemetry) {
-        this.telemetry = telemetry;
-
+    public DefaultPipeline() {
         textPaint = new Paint();
         textPaint.setColor(Color.WHITE);
-        textPaint.setTypeface(Typeface.DEFAULT_ITALIC);
-        textPaint.setTextSize(30);
-        textPaint.setAntiAlias(true);
 
         boxPaint = new Paint();
         boxPaint.setColor(Color.BLACK);
-        boxPaint.setStyle(Paint.Style.FILL);
+        boxPaint.setMode(PaintMode.FILL);
+
+        font = new Font(Typefaces.DEFAULT, 30f);
     }
 
     @Override
-    public Mat processFrame(Mat input) {
-
-        double aspectRatio = (double) input.height() / (double) input.width();
-        double aspectRatioPercentage = aspectRatio / (580.0 / 480.0);
-
-        telemetry.addData("[>]", "Default pipeline selected.");
-        telemetry.addData("[Aspect Ratio]", aspectRatio + " (" + String.format("%.2f", aspectRatioPercentage * 100) + "%)");
-        telemetry.addData("[Blur]", blur + " (change this value in tuner menu)");
-        telemetry.update();
-
+    public Mat process(Mat input, FrameContext ctx) {
         if (blur > 0 && blur % 2 == 1) {
             Imgproc.GaussianBlur(input, input, new Size(blur, blur), 0);
         } else if (blur > 0) {
             Imgproc.GaussianBlur(input, input, new Size(blur + 1, blur + 1), 0);
         }
 
+        ctx.overlay(drawCtx -> {
+            drawCtx.canvas.drawRect(Rect.makeXYWH(0f, 0f, 345f, 45f), boxPaint);
+            drawCtx.canvas.drawString("Default pipeline selected", 5f, 33f, font, textPaint);
+        });
+
         return input;
     }
 
-    @Override
-    public void onDrawFrame(android.graphics.Canvas canvas, int onscreenWidth, int onscreenHeight, float scaleBmpPxToCanvasPx, float scaleCanvasDensity, Object userContext) {
-        canvas.drawRect(new Rect(0, 0, 345, 45), boxPaint);
-        canvas.drawText("Default pipeline selected", 5, 33, textPaint);
-    }
-
 }
-

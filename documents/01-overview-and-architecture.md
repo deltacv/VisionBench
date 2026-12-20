@@ -15,21 +15,37 @@ At a high level the project combines four major ideas:
 
 The repository is split into a few important modules:
 
-### `../VisionBench/`
+### `VisionBenchCore/`
 
-This is the main application module. It contains the desktop runtime, GUI, configuration manager, pipeline engine, workspace logic, plugin integration, and startup lifecycle. This module is the heart of the simulator.
+This is the core simulator engine module. It contains the runtime orchestration (`EOCVSim`), configuration manager, pipeline engine, workspace logic, input source management, tunable field reflection, and plugin loader—all decoupled from any specific UI.
 
 Key classes and packages include:
 
-- `Main.kt` — JVM entry point and command bootstrap
 - `EOCVSim.kt` — central application lifecycle and startup coordination
-- `Module.kt` — Koin dependency graph setup
+- `EngineModule.kt` — Koin dependency graph (`eocvSimEngineModule` and `eocvSimHeadlessModule`)
 - `config/` — config persistence and runtime settings
-- `gui/` — Swing UI and tool panels
-- `pipeline/` — active pipeline management, instantiation, and exception tracking
+- `pipeline/` — active pipeline management, instantiation, compilation, and exception tracking
 - `input/` — source loading and frame acquisition
-- `workspace/` — workspace scanning, template creation, file watching and build integration
+- `workspace/` — workspace scanning, template creation, file watching, and build integration
+- `tuner/` — live field inspection and runtime tuning
 - `plugin/` — repository loading, plugin API, and security workflows
+
+### `VisionBenchDesktop/`
+
+This is the desktop Swing application module:
+
+- `Main.kt` — desktop/headless CLI entry point (`Picocli`)
+- `DesktopModule.kt` — Koin bindings for Swing (`eocvSimDesktopModule`, `eocvSimModule`)
+- `gui/` — `Visualizer`, `DialogFactory`, theme installation, and Swing tool panels
+- `plugin/` — visual plugin output and visualizer API implementations
+
+### `VisionBenchServer/`
+
+This is the headless server and web UI module:
+
+- `ServerMain.kt` — server CLI entry point (`--port`, `--mjpeg-port`, `--nt-team`, `--nt-server`, `--no-overlay`)
+- `VisionBenchServer.kt` — embedded Javalin REST + WebSocket server, `ServerMatPoster` (MJPEG), and `NetworkTablesBridge`
+- `webapp/` — SvelteKit / Svelte 5 / Tailwind CSS frontend
 
 ### `Common/`
 
@@ -60,8 +76,8 @@ This is a sample area containing FTC-style pipeline examples and test code. It s
 
 The app uses a layered runtime model:
 
-1. JVM process starts via `Main.kt`
-2. Koin creates the dependency graph from `Module.kt`
+1. JVM process starts via `Main.kt` (`VisionBenchDesktop`) or `ServerMain.kt` (`VisionBenchServer`)
+2. Koin creates the dependency graph from `EngineModule.kt` (`eocvSimEngineModule`) plus `DesktopModule.kt` (`eocvSimDesktopModule`) or `eocvSimHeadlessModule`
 3. `EOCVSim.start()` proceeds through initialization and startup
 4. Config, workspace, plugins, input sources, and GUI are created in dependency order
 5. The pipeline manager chooses an active pipeline
@@ -73,7 +89,7 @@ This is a classic runtime shell with several independent subsystems, rather than
 
 ## Orchestration pattern
 
-The central lifecycle abstraction is the `Orchestrator` and `PhaseOrchestrableBase`. Major subsystems inherit from `PhaseOrchestrableBase`, which gives them a common sequence:
+The central lifecycle abstraction is the `Orchestrator` and `OrchestrableSubsystemBase`. Major subsystems inherit from `OrchestrableSubsystemBase`, which gives them optional `init()`, `run()`, and `destroy()` hooks. At `wire()` time, `OrchestrableSubsystemBase` automatically detects which hooks are overridden and registers only those phases with the `Orchestrator`:
 
 - initialization
 - run phase
@@ -85,7 +101,7 @@ Most subsystems therefore participate in the same lifecycle rather than being ma
 
 ## Dependency injection and event-driven coordination
 
-The project uses Koin as its dependency injection system. In `Module.kt`, the app registers services such as:
+The project uses Koin as its dependency injection system. In `EngineModule.kt` and `DesktopModule.kt`, the app registers services such as:
 
 - `ConfigManager`
 - `WorkspaceManager`

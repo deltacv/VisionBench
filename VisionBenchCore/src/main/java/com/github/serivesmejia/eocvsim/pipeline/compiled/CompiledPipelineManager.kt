@@ -21,17 +21,21 @@ import java.io.File
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import com.github.serivesmejia.eocvsim.util.orchestration.initDependency
-import com.github.serivesmejia.eocvsim.util.orchestration.PhaseOrchestrableBase
+import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
 import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import org.koin.core.qualifier.named
 
-class CompiledPipelineManager : PhaseOrchestrableBase(), KoinComponent {
+class CompiledPipelineManager : OrchestrableSubsystemBase(), KoinComponent {
 
     private val onMainLoop: EventHandler by inject(named("onMainLoop"))
     private val scope: CoroutineScope by inject()
 
     private val pipelineManager: PipelineManager by inject()
-    val workspaceManager: WorkspaceManager by initDependency<WorkspaceManager>(inject())
+    val workspaceManager: WorkspaceManager by inject()
+
+    init {
+        initDependency<WorkspaceManager>()
+    }
 
     companion object {
         val logger by loggerForThis()
@@ -108,10 +112,6 @@ class CompiledPipelineManager : PhaseOrchestrableBase(), KoinComponent {
         val maxResMod = resFiles.maxOfOrNull { it.lastModified() } ?: 0L
         return "$wsPath|${srcFiles.size}:$maxSrcMod|${resFiles.size}:$maxResMod"
     }
-
-    override suspend fun run() { }
-
-    override suspend fun destroy() { }
 
     @OptIn(DelicateCoroutinesApi::class)
     suspend fun uncheckedBuild(): PipelineCompileResult {

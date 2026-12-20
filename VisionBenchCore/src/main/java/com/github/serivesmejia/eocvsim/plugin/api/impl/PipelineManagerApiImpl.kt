@@ -11,8 +11,9 @@ import org.deltacv.eocvsim.plugin.EOCVSimPlugin
 import org.deltacv.eocvsim.plugin.api.PipelineInstantiatorApi
 import org.deltacv.eocvsim.plugin.api.PipelineManagerApi
 import org.deltacv.eocvsim.plugin.api.PipelineManagerApi.PipelineSource
+import org.deltacv.visionbench.pipeline.VisionBenchPipeline
 import org.firstinspires.ftc.robotcore.external.Telemetry
-import org.openftc.easyopencv.OpenCvPipeline
+import org.openftc.easyopencv.OpenCvPipelineWrapper
 
 private class EOCVSimPipelineInstantiatorApiDelegate(val instantiator: PipelineInstantiatorApi) : PipelineInstantiator {
     override val isUsable get() = !instantiator.isDisabled
@@ -20,13 +21,13 @@ private class EOCVSimPipelineInstantiatorApiDelegate(val instantiator: PipelineI
     override fun instantiate(
         clazz: Class<*>,
         telemetry: Telemetry
-    ): OpenCvPipeline {
-        return instantiator.instantiatePipeline(clazz, telemetry)
+    ): VisionBenchPipeline {
+        return OpenCvPipelineWrapper(instantiator.instantiatePipeline(clazz, telemetry))
     }
 
-    override fun virtualReflectOf(pipeline: OpenCvPipeline) = instantiator.virtualReflectionFor(pipeline)
+    override fun virtualReflectOf(pipeline: VisionBenchPipeline) = instantiator.virtualReflectionFor((pipeline as OpenCvPipelineWrapper).pipeline)
 
-    override fun variableTunerTarget(pipeline: OpenCvPipeline) = instantiator.variableTunerTargetFor(pipeline)
+    override fun variableTunerTarget(pipeline: VisionBenchPipeline) = instantiator.variableTunerTargetFor((pipeline as OpenCvPipelineWrapper).pipeline)
 }
 
 class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: PipelineManager) : PipelineManagerApi(owner) {

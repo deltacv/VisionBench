@@ -141,6 +141,7 @@ open class ClasspathScan {
             }
 
             // start recursive hell
+            searchPipelinesOfSuperclass(org.deltacv.visionbench.pipeline.VisionBenchPipeline::class.java.name)
             searchPipelinesOfSuperclass(OpenCvPipeline::class.java.name)
 
             if (jarFile != null) {

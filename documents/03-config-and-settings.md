@@ -6,9 +6,9 @@ The configuration subsystem is responsible for persistent runtime preferences an
 
 This subsystem is implemented mainly in:
 
-- `../VisionBench/src/main/java/com/github/serivesmejia/eocvsim/config/Config.java`
-- `../VisionBench/src/main/java/com/github/serivesmejia/eocvsim/config/ConfigManager.kt`
-- `../VisionBench/src/main/java/com/github/serivesmejia/eocvsim/gui/dialog/Configuration.kt`
+- `VisionBenchCore/src/main/java/com/github/serivesmejia/eocvsim/config/Config.java`
+- `VisionBenchCore/src/main/java/com/github/serivesmejia/eocvsim/config/ConfigManager.kt`
+- `VisionBenchDesktop/src/main/java/com/github/serivesmejia/eocvsim/gui/dialog/Configuration.kt`
 
 ## `Config.java`: the settings model
 

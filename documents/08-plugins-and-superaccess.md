@@ -6,13 +6,14 @@ The plugin subsystem is the simulator’s extension mechanism. It allows externa
 
 The main implementation is spread across a few packages:
 
-- `../VisionBench/src/main/java/org/deltacv/eocvsim/plugin/loader/PluginManager.kt`
-- `../VisionBench/src/main/java/org/deltacv/eocvsim/plugin/loader/FilePluginLoaderImpl.kt`
-- `../VisionBench/src/main/java/org/deltacv/eocvsim/plugin/loader/EmbeddedPluginLoader.kt`
-- `../VisionBench/src/main/java/org/deltacv/eocvsim/plugin/loader/PluginClassLoader.kt`
-- `../VisionBench/src/main/java/org/deltacv/eocvsim/plugin/security/superaccess/SuperAccessDaemon.kt`
-- `../VisionBench/src/main/java/org/deltacv/eocvsim/plugin/security/superaccess/SuperAccessDaemonClient.kt`
-- `../VisionBench/src/main/java/com/github/serivesmejia/eocvsim/plugin/api/impl/`
+- `VisionBenchCore/src/main/java/org/deltacv/eocvsim/plugin/loader/PluginManager.kt`
+- `VisionBenchCore/src/main/java/org/deltacv/eocvsim/plugin/loader/FilePluginLoaderImpl.kt`
+- `VisionBenchCore/src/main/java/org/deltacv/eocvsim/plugin/loader/EmbeddedPluginLoader.kt`
+- `VisionBenchCore/src/main/java/org/deltacv/eocvsim/plugin/loader/PluginClassLoader.kt`
+- `VisionBenchCore/src/main/java/org/deltacv/eocvsim/plugin/security/superaccess/SuperAccessDaemon.kt`
+- `VisionBenchCore/src/main/java/org/deltacv/eocvsim/plugin/security/superaccess/SuperAccessDaemonClient.kt`
+- `VisionBenchCore/src/main/java/com/github/serivesmejia/eocvsim/plugin/api/impl/`
+- `VisionBenchDesktop/src/main/java/com/github/serivesmejia/eocvsim/plugin/api/impl/` (desktop UI plugin APIs such as `VisualizerApiImpl` and `DialogFactoryApiImpl`)
 
 This subsystem is responsible for:
 

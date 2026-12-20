@@ -136,7 +136,7 @@ class EOCVSim : KoinComponent {
     lateinit var eocvSimThread: Thread
         private set
 
-    @JvmField val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope: CoroutineScope by inject()
 
     private val hexCode = Integer.toHexString(hashCode())
 
@@ -184,7 +184,7 @@ class EOCVSim : KoinComponent {
             val crashHeader = """
                 Failed to load one or more WPILib native libraries during initialization.
 
-                            This EOCV-Sim package is intended for ${BuildInfo.PACKAGE_PLATFORM}.
+                This EOCV-Sim package is intended for ${BuildInfo.PACKAGE_PLATFORM}.
                 Please verify that you are running the correct build.
 
                 Additional details are available in the crash report below.

@@ -84,7 +84,6 @@ class VisionBenchServerCommand : Runnable {
                 eocvSimEngineModule,
                 eocvSimHeadlessModule,
                 module {
-                    single { EOCVSim() }
                     single { parameters }
                     single { server }
                 }

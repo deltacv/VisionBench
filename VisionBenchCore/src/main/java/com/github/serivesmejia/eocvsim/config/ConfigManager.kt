@@ -5,11 +5,10 @@
 
 package com.github.serivesmejia.eocvsim.config
 
-import com.github.serivesmejia.eocvsim.util.orchestration.PhaseOrchestrableBase
+import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
 import org.deltacv.common.util.loggerForThis
-import org.koin.core.component.KoinComponent
 
-class ConfigManager : PhaseOrchestrableBase(), KoinComponent {
+class ConfigManager : OrchestrableSubsystemBase() {
     val configLoader = ConfigLoader()
 
     var config: Config = Config()
@@ -35,8 +34,6 @@ class ConfigManager : PhaseOrchestrableBase(), KoinComponent {
             configLoader.saveToFile(config)
         }
     }
-
-    override suspend fun run() { }
 
     override suspend fun destroy() {
         saveToFile()

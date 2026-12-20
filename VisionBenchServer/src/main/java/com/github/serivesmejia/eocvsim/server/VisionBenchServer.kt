@@ -9,11 +9,13 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.github.serivesmejia.eocvsim.BuildInfo
 import com.github.serivesmejia.eocvsim.input.InputSourceManager
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
-import com.github.serivesmejia.eocvsim.pipeline.PipelineSource
-import com.github.serivesmejia.eocvsim.tuner.TunableBoolean
-import com.github.serivesmejia.eocvsim.tuner.TunableField
-import com.github.serivesmejia.eocvsim.tuner.TunableNumber
-import com.github.serivesmejia.eocvsim.tuner.TunableString
+import com.github.serivesmejia.eocvsim.server.routes.ConfigRoutes
+import com.github.serivesmejia.eocvsim.server.routes.PipelineRoutes
+import com.github.serivesmejia.eocvsim.server.routes.ServerRoutes
+import com.github.serivesmejia.eocvsim.server.routes.SourceRoutes
+import com.github.serivesmejia.eocvsim.server.routes.StreamRoutes
+import com.github.serivesmejia.eocvsim.server.routes.TunerRoutes
+import com.github.serivesmejia.eocvsim.server.routes.WorkspaceRoutes
 import com.github.serivesmejia.eocvsim.tuner.TunerManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import io.javalin.Javalin
@@ -47,7 +49,6 @@ class VisionBenchServer(
     private val tunerManager: TunerManager by inject()
     private val stats: PipelineStatisticsCalculator by inject()
     private val viewport: OpenCvViewport by inject()
-    private val onMainLoop: EventHandler by inject(named("onMainLoop"))
     private val onInitFinished: EventHandler by inject(named("onInitFinished"))
 
     private val mapper = ObjectMapper()
@@ -61,6 +62,23 @@ class VisionBenchServer(
     var overlayEnabled: Boolean = initialOverlayEnabled
         private set
 
+    private val sourceRoutes = SourceRoutes(mapper)
+    private val tunerRoutes = TunerRoutes(mapper)
+    private val configRoutes = ConfigRoutes(mapper, ::broadcastEvent)
+    private val routeGroups: List<ServerRoutes> = listOf(
+        PipelineRoutes(mapper, ::buildStatusSnapshot),
+        sourceRoutes,
+        tunerRoutes,
+        configRoutes,
+        WorkspaceRoutes(),
+        StreamRoutes(
+            mapper = mapper,
+            getOverlayEnabled = { overlayEnabled },
+            applyOverlayMode = ::applyOverlayMode,
+            broadcastStatus = { broadcastEvent("status", buildStatusSnapshot()) }
+        )
+    )
+
     fun start() {
         val javalin = Javalin.create { config ->
             config.showJavalinBanner = false
@@ -73,7 +91,7 @@ class VisionBenchServer(
             }
         }
 
-        registerRoutes(javalin)
+        routeGroups.forEach { it.register(javalin) }
         registerWebSocket(javalin)
         subscribeEngineEvents()
 
@@ -95,139 +113,6 @@ class VisionBenchServer(
         }
 
         app = javalin
-    }
-
-    private fun registerRoutes(javalin: Javalin) {
-        javalin.get("/api/status") { ctx ->
-            ctx.json(buildStatusSnapshot())
-        }
-
-        javalin.get("/api/pipelines") { ctx ->
-            ctx.json(
-                mapOf(
-                    "activeIndex" to pipelineManager.currentPipelineIndex,
-                    "activeName" to pipelineManager.currentPipelineName,
-                    "pipelines" to pipelineManager.pipelines.mapIndexed { idx, p ->
-                        mapOf(
-                            "index" to idx,
-                            "name" to p.clazz.simpleName,
-                            "fullName" to p.clazz.name,
-                            "source" to p.source.name
-                        )
-                    }
-                )
-            )
-        }
-
-        javalin.post("/api/pipelines/select") { ctx ->
-            val body = mapper.readTree(ctx.body())
-            val index = if (body.has("index")) {
-                body.get("index").asInt()
-            } else if (body.has("name")) {
-                val name = body.get("name").asText()
-                val source = body.get("source")?.asText()?.let {
-                    runCatching { PipelineSource.valueOf(it.uppercase()) }.getOrNull()
-                }
-                pipelineManager.pipelines.indexOfFirst {
-                    (it.clazz.simpleName == name || it.clazz.name == name) && (source == null || it.source == source)
-                }
-            } else {
-                -1
-            }
-
-            if (index !in pipelineManager.pipelines.indices) {
-                ctx.status(404).json(mapOf("error" to "Pipeline not found"))
-                return@post
-            }
-
-            onMainLoop.once {
-                pipelineManager.changePipeline(index)
-            }
-            ctx.json(mapOf("ok" to true, "selectedIndex" to index))
-        }
-
-        javalin.post("/api/pipelines/pause") { ctx ->
-            onMainLoop.once { pipelineManager.setPaused(true) }
-            ctx.json(mapOf("ok" to true, "paused" to true))
-        }
-
-        javalin.post("/api/pipelines/resume") { ctx ->
-            onMainLoop.once { pipelineManager.setPaused(false) }
-            ctx.json(mapOf("ok" to true, "paused" to false))
-        }
-
-        javalin.get("/api/sources") { ctx ->
-            ctx.json(
-                mapOf(
-                    "active" to inputSourceManager.currentInputSource?.name,
-                    "sources" to inputSourceManager.sources.keys.toList()
-                )
-            )
-        }
-
-        javalin.post("/api/sources/select") { ctx ->
-            val name = mapper.readTree(ctx.body()).get("name")?.asText()
-            if (name.isNullOrBlank() || !inputSourceManager.sources.containsKey(name)) {
-                ctx.status(404).json(mapOf("error" to "Input source not found"))
-                return@post
-            }
-
-            onMainLoop.once {
-                inputSourceManager.setInputSource(name)
-            }
-            ctx.json(mapOf("ok" to true, "selected" to name))
-        }
-
-        javalin.get("/api/tunables") { ctx ->
-            ctx.json(buildTunablesPayload())
-        }
-
-        javalin.patch("/api/tunables/{name}") { ctx ->
-            val name = ctx.pathParam("name")
-            val field = tunerManager.fields.find { it.fieldName == name }
-            if (field == null) {
-                ctx.status(404).json(mapOf("error" to "Tunable field '$name' not found"))
-                return@patch
-            }
-
-            val body = mapper.readTree(ctx.body())
-            val index = body.get("index")?.asInt() ?: 0
-            val rawValue = body.get("value")?.asText() ?: run {
-                ctx.status(400).json(mapOf("error" to "Missing 'value'"))
-                return@patch
-            }
-
-            val tunableValue = field.tunableValues.getOrNull(index)
-            if (tunableValue == null) {
-                ctx.status(400).json(mapOf("error" to "Invalid tunable value index $index"))
-                return@patch
-            }
-
-            onMainLoop.once {
-                when (tunableValue) {
-                    is TunableNumber -> tunableValue.setFromGui(rawValue.toDouble())
-                    is TunableBoolean -> tunableValue.setFromGui(rawValue.toBoolean())
-                    is TunableString -> tunableValue.setFromGui(rawValue)
-                    else -> tunableValue.setAnyFromGui(rawValue)
-                }
-            }
-            ctx.json(mapOf("ok" to true, "name" to name, "index" to index))
-        }
-
-        javalin.post("/api/workspace/build") { ctx ->
-            pipelineManager.compiledPipelineManager.asyncBuild()
-            ctx.json(mapOf("ok" to true, "started" to true))
-        }
-
-        javalin.post("/api/stream/overlay") { ctx ->
-            val enabled = mapper.readTree(ctx.body()).get("enabled")?.asBoolean() ?: run {
-                ctx.status(400).json(mapOf("error" to "Missing 'enabled' boolean"))
-                return@post
-            }
-            applyOverlayMode(enabled)
-            broadcastEvent("status", buildStatusSnapshot())
-            ctx.json(mapOf("ok" to true, "overlay" to overlayEnabled))
-        }
     }
 
     fun applyOverlayMode(enabled: Boolean) {
@@ -260,7 +145,7 @@ class VisionBenchServer(
                         mapOf(
                             "type" to "snapshot",
                             "status" to buildStatusSnapshot(),
-                            "tunables" to buildTunablesPayload()
+                            "tunables" to tunerRoutes.buildTunablesPayload()
                         )
                     )
                 )
@@ -306,13 +191,13 @@ class VisionBenchServer(
             ))
         }
         tunerManager.onTunableFieldsUpdated {
-            broadcastEvent("tunablesUpdated", mapOf("fields" to buildTunablesPayload()))
+            broadcastEvent("tunablesUpdated", mapOf("fields" to tunerRoutes.buildTunablesPayload()))
         }
         inputSourceManager.onInputSourceAdded {
-            broadcastEvent("sourcesUpdated", mapOf("sources" to inputSourceManager.sources.keys.toList()))
+            broadcastEvent("sourcesUpdated", sourceRoutes.buildSourcesPayload())
         }
         inputSourceManager.onInputSourceRemoved {
-            broadcastEvent("sourcesUpdated", mapOf("sources" to inputSourceManager.sources.keys.toList()))
+            broadcastEvent("sourcesUpdated", sourceRoutes.buildSourcesPayload())
         }
     }
 
@@ -337,21 +222,6 @@ class VisionBenchServer(
         "pipelineMs" to stats.avgPipelineTime,
         "overheadMs" to stats.avgOverheadTime
     )
-
-    private fun buildTunablesPayload(): List<Map<String, Any?>> =
-        tunerManager.fields.map { field: TunableField<*> ->
-            mapOf(
-                "name" to field.fieldName,
-                "type" to field.fieldTypeName,
-                "allowMode" to field.allowMode.name,
-                "values" to field.tunableValues.mapIndexed { idx, tv ->
-                    mapOf(
-                        "index" to idx,
-                        "value" to tv.value.toString()
-                    )
-                }
-            )
-        }
 
     override fun close() {
         runCatching { app?.stop() }

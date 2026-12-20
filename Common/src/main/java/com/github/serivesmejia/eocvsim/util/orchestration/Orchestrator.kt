@@ -140,7 +140,6 @@ class Orchestrator(
     private var currentPhase: Phase = Phase.INIT
     private var runPhaseStarted = false
     private val executionGraphLoggedPhases = mutableSetOf<Phase>()
-    private var runGraphLogged = false
 
     fun changePhase(phase: Phase) {
         if (phase == currentPhase) {
@@ -199,6 +198,10 @@ class Orchestrator(
         val phase = currentPhase
         val verboseDebug = phase != Phase.RUN
         val waves = cachedWaves[phase] ?: computeWaves(phase, verboseDebug).also { cachedWaves[phase] = it }
+
+        if (waves.isEmpty()) {
+            return
+        }
 
         runBlocking(scope.coroutineContext) {
             val logLifecycle = beginLifecycleLog(phase)
@@ -341,31 +344,6 @@ class Orchestrator(
                 executedTargets.add(registration.instance)
                 pending.remove(registration)
             }
-        }
-    }
-
-    private fun logRunGraphOnce(phaseRegistrations: List<ActiveRegistration>) {
-        if (runGraphLogged) {
-            return
-        }
-
-        runGraphLogged = true
-
-        logger.debug("RUN graph has ${phaseRegistrations.size} registration(s)")
-        phaseRegistrations.forEach { registration ->
-            val target = registration.instance::class.qualifiedName ?: "<anonymous>"
-            val deps = if (registration.dependencies.isEmpty()) {
-                "<none>"
-            } else {
-                registration.dependencies.joinToString { dependency ->
-                    when (dependency) {
-                        is Dependency.Instance -> dependency.target::class.qualifiedName ?: "<anonymous>"
-                        is Dependency.Class -> dependency.target.qualifiedName ?: "<anonymous>"
-                    }
-                }
-            }
-
-            logger.debug("RUN node: $target dependsOn [$deps]")
         }
     }
 

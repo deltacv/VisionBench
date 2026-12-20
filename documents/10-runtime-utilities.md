@@ -37,15 +37,15 @@ Typical uses in the app include:
 
 In short, this system is the app’s “localized pub-sub layer”: the producer emits an event, and any interested subsystem reacts without the producers needing to know the consumers by name.
 
-## Lifecycle orchestration: `Orchestrator`, `Orchestrable`, and `PhaseOrchestrableBase`
+## Lifecycle orchestration: `Orchestrator`, `Orchestrable`, and `OrchestrableSubsystemBase`
 
 The app’s startup and shutdown flow is coordinated by the orchestration system in `Common`. The core idea is simple: major subsystems expose lifecycle hooks and dependencies, and the orchestrator executes them in the correct order.
 
 ### Core types
 
 - `Orchestrable`: a minimal interface with `wire(orchestrator)`
-- `PhaseOrchestrable`: adds `init()`, `run()`, and `destroy()` hooks
-- `PhaseOrchestrableBase`: convenience base class that holds a `PhaseDependencies` registry
+- `OrchestrableSubsystem`: adds `init()`, `run()`, and `destroy()` hooks
+- `OrchestrableSubsystemBase`: convenience base class with a `PhaseDependencies` registry and default empty `open suspend fun init()`, `run()`, and `destroy()` hooks; `wire(orchestrator)` automatically detects which hooks are overridden and registers only those phases
 - `Orchestrator`: executes phased tasks in dependency order
 
 ### Phase model
@@ -73,6 +73,7 @@ The API exposes a small DSL for declaring dependencies. Common patterns look lik
 - `phase(Orchestrator.Phase.INIT) { target { init() } }`
 - `dependsOn(ConfigManager::class)`
 - `dependsOn(workspaceManager)`
+- `initDependency<ConfigManager>()`, `runDependency<InputSourceManager>()`, `destroyDependency<...>()` (declared in `init {}` of a `OrchestrableSubsystemBase`)
 - `dependency(PluginManager::class, Orchestrator.Phase.RUN)`
 
 The orchestrator then builds an execution graph for the phase and resolves it in waves. If a dependency cycle exists, it fails early with a clear dependency error instead of silently continuing into an invalid runtime state.

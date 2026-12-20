@@ -9,8 +9,9 @@ import com.github.serivesmejia.eocvsim.pipeline.instantiator.DefaultPipelineInst
 import com.github.serivesmejia.eocvsim.pipeline.instantiator.PipelineInstantiator
 import org.deltacv.eocvsim.stream.ImageStreamer
 import org.deltacv.eocvsim.virtualreflect.jvm.JvmVirtualReflection
+import org.deltacv.visionbench.pipeline.VisionBenchPipeline
 import org.firstinspires.ftc.robotcore.external.Telemetry
-import org.openftc.easyopencv.OpenCvPipeline
+import org.openftc.easyopencv.OpenCvPipelineWrapper
 
 class StreamableOpenCvPipelineInstantiator(
     val imageStreamer: ImageStreamer
@@ -18,13 +19,15 @@ class StreamableOpenCvPipelineInstantiator(
 
     override fun instantiate(clazz: Class<*>, telemetry: Telemetry) =
         DefaultPipelineInstantiator.instantiate(clazz, telemetry).apply {
-            if(this is StreamableOpenCvPipeline) {
-                this.streamer = imageStreamer
+            val wrapped = (this as? OpenCvPipelineWrapper)?.pipeline
+            if (wrapped is StreamableOpenCvPipeline) {
+                wrapped.streamer = imageStreamer
             }
         }
 
-    override fun virtualReflectOf(pipeline: OpenCvPipeline) = JvmVirtualReflection
+    override fun virtualReflectOf(pipeline: VisionBenchPipeline) = JvmVirtualReflection
 
-    override fun variableTunerTarget(pipeline: OpenCvPipeline) = pipeline
+    override fun variableTunerTarget(pipeline: VisionBenchPipeline) =
+        (pipeline as? OpenCvPipelineWrapper)?.pipeline ?: pipeline
 
 }

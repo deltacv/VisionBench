@@ -5,11 +5,13 @@
 
 package com.github.serivesmejia.eocvsim.pipeline.handler
 
+import org.deltacv.visionbench.pipeline.VisionBenchPipeline
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.openftc.easyopencv.OpenCvPipeline
+import org.openftc.easyopencv.OpenCvPipelineWrapper
 
 abstract class SpecificPipelineHandler<P: OpenCvPipeline>(
-        val typeChecker: (OpenCvPipeline) -> Boolean
+    val typeChecker: (OpenCvPipeline) -> Boolean
 ) : PipelineHandler {
 
     var pipeline: P? = null
@@ -19,9 +21,10 @@ abstract class SpecificPipelineHandler<P: OpenCvPipeline>(
         private set
 
     @Suppress("UNCHECKED_CAST")
-    override fun onChange(beforePipeline: OpenCvPipeline?, newPipeline: OpenCvPipeline, telemetry: Telemetry) {
-        if(typeChecker(newPipeline)) {
-            this.pipeline = newPipeline as P
+    override fun onChange(beforePipeline: VisionBenchPipeline?, newPipeline: VisionBenchPipeline, telemetry: Telemetry) {
+        val unwrapped = (newPipeline as? OpenCvPipelineWrapper)?.pipeline
+        if (unwrapped != null && typeChecker(unwrapped)) {
+            this.pipeline = unwrapped as P
             this.telemetry = telemetry
         } else {
             this.pipeline = null

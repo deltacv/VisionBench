@@ -23,7 +23,11 @@ package org.openftc.easyopencv;
 
 import android.graphics.Canvas;
 
+import org.deltacv.visionbench.pipeline.DrawContext;
 import org.opencv.core.Mat;
+
+import java.util.List;
+import java.util.function.Consumer;
 
 public interface OpenCvViewport
 {
@@ -68,11 +72,23 @@ public interface OpenCvViewport
     {
         public OpenCvPipeline generatingPipeline;
         public Object userContext;
+        public List<Consumer<DrawContext>> overlayActions;
+        public boolean isBgr;
 
         public FrameContext(OpenCvPipeline generatingPipeline, Object userContext)
         {
             this.generatingPipeline = generatingPipeline;
             this.userContext = userContext;
+            this.overlayActions = null;
+            this.isBgr = false;
+        }
+
+        public FrameContext(List<Consumer<DrawContext>> overlayActions, boolean isBgr)
+        {
+            this.generatingPipeline = null;
+            this.userContext = null;
+            this.overlayActions = overlayActions;
+            this.isBgr = isBgr;
         }
     }
 }

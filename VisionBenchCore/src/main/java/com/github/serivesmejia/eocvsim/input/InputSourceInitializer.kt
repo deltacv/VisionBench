@@ -10,7 +10,6 @@ import org.deltacv.common.util.loggerForThis
 import kotlinx.coroutines.*
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import org.koin.core.context.GlobalContext
 import java.util.concurrent.atomic.AtomicInteger
 
 class InputSourceInitializer : KoinComponent {
@@ -19,21 +18,6 @@ class InputSourceInitializer : KoinComponent {
 
     companion object {
         const val TIMEOUT = 10000L
-
-        fun runWithTimeout(sourceName: String, callback: () -> Boolean): Result {
-            val initializer = GlobalContext.get().get<InputSourceInitializer>()
-            return initializer.runWithTimeout(sourceName, false, callback)
-        }
-
-        fun runWithTimeout(inputSource: InputSource, callback: () -> Boolean): Result {
-            val initializer = GlobalContext.get().get<InputSourceInitializer>()
-            return initializer.runWithTimeout(inputSource.name, inputSource.hasSlowInitialization, callback)
-        }
-        
-        fun initializeWithTimeout(inputSource: InputSource): Result {
-            val initializer = GlobalContext.get().get<InputSourceInitializer>()
-            return initializer.initializeWithTimeout(inputSource)
-        }
     }
 
     private val scope: CoroutineScope by inject()

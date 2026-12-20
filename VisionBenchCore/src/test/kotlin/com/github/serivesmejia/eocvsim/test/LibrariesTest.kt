@@ -8,7 +8,6 @@
 package com.github.serivesmejia.eocvsim.test
 
 import com.github.serivesmejia.eocvsim.util.LibraryLoader
-import io.kotest.core.spec.style.DescribeSpec
 import io.kotest.core.spec.style.StringSpec
 import org.opencv.core.Mat
 import org.wpilib.vision.apriltag.jni.AprilTagJNI

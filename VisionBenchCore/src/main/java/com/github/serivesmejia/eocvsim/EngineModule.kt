@@ -56,6 +56,8 @@ val eocvSimEngineModule = module {
 
     single { RecordingManager() }
 
+    single { EOCVSim() }
+
     single { Orchestrator(scope = get(), tasks = getAll<Orchestrable>(), name = "Main") }
     single(named("lifecycle")) { Channel<LifecycleSignal>(Channel.BUFFERED) }
     single(named("onCrash")) { EventHandler("OnCrash") }

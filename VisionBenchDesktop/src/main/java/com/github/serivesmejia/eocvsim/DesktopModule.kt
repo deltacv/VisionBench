@@ -15,13 +15,19 @@ import com.github.serivesmejia.eocvsim.plugin.output.VisualPluginOutputHandler
 import com.github.serivesmejia.eocvsim.util.ports.CrashReporter
 import com.github.serivesmejia.eocvsim.util.ports.StartupHooks
 import com.github.serivesmejia.eocvsim.util.ports.VisualizerApiProvider
+import org.deltacv.vision.external.gui.SwingOpenCvViewport
+import org.koin.dsl.bind
 import org.koin.dsl.module
+import org.opencv.core.Size
 import org.openftc.easyopencv.OpenCvViewport
 
 val eocvSimDesktopModule = module {
+    single {
+        val descriptor = "deltacv VisionBench v" + BuildInfo.STANDARD_VERSION_STRING + if (BuildInfo.IS_DEV) "-dev" else ""
+        SwingOpenCvViewport(Size(1080.0, 720.0), descriptor)
+    } bind OpenCvViewport::class
     single { Visualizer() }.bindOrchestrable()
     single { DialogFactory() }
-    single<OpenCvViewport> { get<Visualizer>().viewport }
     single<PluginOutputHandler> { VisualPluginOutputHandler() }
     single<CrashReporter> { SwingCrashReporter(get()) }
     single<StartupHooks> { DesktopStartupHooks() }

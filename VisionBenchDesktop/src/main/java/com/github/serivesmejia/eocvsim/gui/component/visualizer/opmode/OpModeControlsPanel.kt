@@ -44,11 +44,11 @@ class OpModeControlsPanel : JPanel(), KoinComponent {
 
         controlButton.addActionListener {
             pipelineManager.onUpdate.once {
-                if(pipelineManager.currentPipeline !is OpMode) return@once
+                if(pipelineManager.currentUnwrappedPipeline !is OpMode) return@once
 
                 pipelineManager.setPaused(false, PipelineManager.PauseReason.NOT_PAUSED)
 
-                val opMode = pipelineManager.currentPipeline as OpMode
+                val opMode = pipelineManager.currentUnwrappedPipeline as OpMode
                 val state = opMode.notifier.state
 
                 opMode.notifier.notify(when(state) {
@@ -63,7 +63,7 @@ class OpModeControlsPanel : JPanel(), KoinComponent {
     }
 
     fun stopCurrentOpMode() {
-        if(pipelineManager.currentPipeline != currentOpMode || currentOpMode == null) return
+        if(pipelineManager.currentUnwrappedPipeline != currentOpMode || currentOpMode == null) return
 
         currentOpMode!!.notifier.notify(OpModeNotification.STOP)
     }
@@ -71,8 +71,8 @@ class OpModeControlsPanel : JPanel(), KoinComponent {
     private fun notifySelected() {
         if(!isActive) return
 
-        if(pipelineManager.currentPipeline !is OpMode) return
-        val opMode = pipelineManager.currentPipeline as OpMode
+        if(pipelineManager.currentUnwrappedPipeline !is OpMode) return
+        val opMode = pipelineManager.currentUnwrappedPipeline as OpMode
 
         val opModeIndex = currentManagerIndex!!
 

@@ -10,7 +10,7 @@ The subprojects are important because they let the app be built as a layered sys
 
 The Common module contains the reusable infrastructure that most of the app relies on. It includes things like:
 
-- orchestration abstractions (`Orchestrator`, `Orchestrable`, `PhaseOrchestrableBase`)
+- orchestration abstractions (`Orchestrator`, `Orchestrable`, `OrchestrableSubsystemBase`)
 - logging helpers and concurrency utilities
 - serialization support
 - pipeline statistics and utility logic

@@ -14,7 +14,7 @@ import com.github.serivesmejia.eocvsim.plugin.output.PluginDialogSignal
 import com.github.serivesmejia.eocvsim.plugin.output.PluginOutputHandler
 import com.github.serivesmejia.eocvsim.util.InitClasspathScan
 import com.github.serivesmejia.eocvsim.util.orchestration.initDependency
-import com.github.serivesmejia.eocvsim.util.orchestration.PhaseOrchestrableBase
+import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
 import org.deltacv.common.util.loggerForThis
 import org.deltacv.eocvsim.plugin.EOCVSimPlugin
 import org.deltacv.eocvsim.plugin.security.superaccess.SuperAccessDaemon
@@ -32,7 +32,7 @@ import kotlin.properties.Delegates
 /**
  * Manages the loading, enabling and disabling of plugins
  */
-class PluginManager : PhaseOrchestrableBase(), KoinComponent {
+class PluginManager : OrchestrableSubsystemBase(), KoinComponent {
 
     private val classpathScan: InitClasspathScan by initDependency<InitClasspathScan>(inject())
     private val configManager: ConfigManager by initDependency(inject())
@@ -148,8 +148,6 @@ class PluginManager : PhaseOrchestrableBase(), KoinComponent {
 
         loadPlugins()
     }
-
-    override suspend fun run() { }
 
     override suspend fun destroy() {
         disablePlugins()

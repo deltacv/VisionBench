@@ -217,8 +217,8 @@ class OpModeSelectorPanel(val opModeControlsPanel: OpModeControlsPanel) : JPanel
             // just to be able to check correctly and, if it was requested by
             // OpModeSelectorPanel, skip this message and not do anything.
             pipelineManager.onUpdate.once {
-                if (isActive && opModeControlsPanel.currentOpMode != pipelineManager.currentPipeline && pipelineManager.currentPipeline != null) {
-                    val opMode = pipelineManager.currentPipeline
+                val opMode = pipelineManager.currentUnwrappedPipeline
+                if (isActive && opModeControlsPanel.currentOpMode != opMode && opMode != null) {
 
                     if (opMode is OpMode) {
                         val name = if (opMode.opModeType == OpModeType.AUTONOMOUS)
@@ -338,7 +338,7 @@ class OpModeSelectorPanel(val opModeControlsPanel: OpModeControlsPanel) : JPanel
 
         val opMode = opModeControlsPanel.currentOpMode
 
-        if (pipelineManager.currentPipeline == opMode && opMode != null && opMode.notifier.state != OpModeState.SELECTED) {
+        if (pipelineManager.currentUnwrappedPipeline == opMode && opMode != null && opMode.notifier.state != OpModeState.SELECTED) {
             opMode.notifier?.onStateChange?.attach {
                 val state = opMode.notifier.state
 

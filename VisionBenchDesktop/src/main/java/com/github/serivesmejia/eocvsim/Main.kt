@@ -89,17 +89,16 @@ class EOCVSimCommandInterface : Runnable {
             System.setProperty("java.awt.headless", "true")
         }
 
-        val uiModule = if (headless) eocvSimHeadlessModule else eocvSimDesktopModule
+        val paramsModule = module {
+            single { parameters }
+        }
 
         GlobalContext.startKoin {
-            modules(
-                eocvSimEngineModule,
-                uiModule,
-                module {
-                    single { EOCVSim() }
-                    single { parameters }
-                }
-            )
+            if (headless) {
+                modules(eocvSimEngineModule, eocvSimHeadlessModule, paramsModule)
+            } else {
+                modules(eocvSimModule, paramsModule)
+            }
         }
 
         // get eocv-sim from DI and start

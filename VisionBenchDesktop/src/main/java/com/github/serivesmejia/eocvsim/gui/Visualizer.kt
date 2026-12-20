@@ -28,7 +28,7 @@ import com.github.serivesmejia.eocvsim.pipeline.compiled.PipelineCompiler
 import com.github.serivesmejia.eocvsim.tuner.TunerManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import com.github.serivesmejia.eocvsim.util.orchestration.initDependency
-import com.github.serivesmejia.eocvsim.util.orchestration.PhaseOrchestrableBase
+import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
 import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import com.github.serivesmejia.eocvsim.workspace.util.VSCodeLauncher
 import com.github.serivesmejia.eocvsim.workspace.util.template.GradleWorkspaceTemplate
@@ -57,7 +57,7 @@ import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import javax.swing.*
 
-class Visualizer : PhaseOrchestrableBase(), KoinComponent {
+class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
 
     val onMainUpdate: EventHandler by inject(named("onMainLoop"))
     private val engineInitFinished: EventHandler by inject(named("onInitFinished"))
@@ -66,7 +66,11 @@ class Visualizer : PhaseOrchestrableBase(), KoinComponent {
 
     val pipelineManager: PipelineManager by inject()
     val inputSourceManager: InputSourceManager by inject()
-    val configManager: ConfigManager by initDependency(inject())
+    val configManager: ConfigManager by inject()
+
+    init {
+        initDependency<ConfigManager>()
+    }
     val workspaceManager: WorkspaceManager by inject()
     val dialogFactory: DialogFactory by inject()
     val recordingManager: RecordingManager by inject()
@@ -80,11 +84,7 @@ class Visualizer : PhaseOrchestrableBase(), KoinComponent {
     lateinit var frame: JFrame
         private set
 
-    private val fpsMeterDescriptor: String
-        get() = "deltacv VisionBench v" + BuildInfo.STANDARD_VERSION_STRING + if (BuildInfo.IS_DEV) "-dev" else ""
-
-    @JvmField
-    val viewport = SwingOpenCvViewport(Size(1080.0, 720.0), fpsMeterDescriptor)
+    val viewport: SwingOpenCvViewport by inject()
 
     lateinit var menuBar: TopMenuBar
         private set
@@ -130,8 +130,15 @@ class Visualizer : PhaseOrchestrableBase(), KoinComponent {
     private val pipelineRenderHook =
         OpenCvViewport.RenderHook {
             canvas, onscreenWidth, onscreenHeight, scaleBmpPxToCanvasPx, scaleCanvasDensity, userContext ->
-            if (pipelineManager.hasInitCurrentPipeline) {
-                pipelineManager.currentPipeline?.onDrawFrame(canvas, onscreenWidth, onscreenHeight, scaleBmpPxToCanvasPx, scaleCanvasDensity, userContext)
+            if (pipelineManager.hasInitCurrentPipeline && userContext != null) {
+                org.deltacv.vision.external.PipelineRenderHook.onDrawFrame(
+                    canvas,
+                    onscreenWidth,
+                    onscreenHeight,
+                    scaleBmpPxToCanvasPx,
+                    scaleCanvasDensity,
+                    userContext
+                )
             }
         }
 
@@ -295,8 +302,6 @@ class Visualizer : PhaseOrchestrableBase(), KoinComponent {
         setupSubscriptions()
     }
 
-    override suspend fun run() { }
-
     private fun registerListeners() {
 
         frame.addWindowListener(object : WindowAdapter() {
@@ -361,7 +366,7 @@ class Visualizer : PhaseOrchestrableBase(), KoinComponent {
         pipelineManager.onPipelineChange {
             colorPicker.stopPicking()
 
-            if(pipelineManager.currentPipeline !is OpMode && pipelineManager.currentPipeline != null) {
+            if(pipelineManager.currentUnwrappedPipeline !is OpMode && pipelineManager.currentPipeline != null) {
                 viewport.activate()
                 viewport.setRenderHook(pipelineRenderHook)
             } else {
@@ -371,7 +376,7 @@ class Visualizer : PhaseOrchestrableBase(), KoinComponent {
         }
 
         pipelineManager.onUpdate {
-            if(pipelineManager.currentPipeline !is OpMode && pipelineManager.currentPipeline != null) {
+            if(pipelineManager.currentUnwrappedPipeline !is OpMode && pipelineManager.currentPipeline != null) {
                 viewport.notifyStatistics(
                     pipelineStatisticsCalculator.avgFps,
                     pipelineStatisticsCalculator.avgPipelineTime,
