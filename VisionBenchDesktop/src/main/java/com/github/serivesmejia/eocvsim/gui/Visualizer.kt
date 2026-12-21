@@ -5,11 +5,15 @@
 
 package com.github.serivesmejia.eocvsim.gui
 
+import com.formdev.flatlaf.FlatDarkLaf
 import com.formdev.flatlaf.FlatLaf
+import com.formdev.flatlaf.FlatLightLaf
+import com.jthemedetecor.OsThemeDetector
 import com.github.serivesmejia.eocvsim.BuildInfo
 import com.github.serivesmejia.eocvsim.LifecycleSignal
 import com.github.serivesmejia.eocvsim.LifecycleSignal.Destroy.Reason
 import com.github.serivesmejia.eocvsim.config.ConfigManager
+import com.github.serivesmejia.eocvsim.config.SimTheme
 import com.github.serivesmejia.eocvsim.gui.component.CollapsiblePanelX
 import com.github.serivesmejia.eocvsim.gui.component.tuner.ColorPicker
 import com.github.serivesmejia.eocvsim.gui.component.tuner.TunableFieldPanel
@@ -118,6 +122,8 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
     private var titleMsg = "No pipeline"
     private var beforeTitleMsg = ""
 
+    private var osThemeListener: java.util.function.Consumer<Boolean>? = null
+
     lateinit var colorPicker: ColorPicker
         private set
 
@@ -147,6 +153,20 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
             com.github.serivesmejia.eocvsim.gui.theme.Theme.fromSimTheme(configManager.config.simTheme).install()
         } catch (e: Exception) {
             logger.error("Failed to install theme ${configManager.config.simTheme.name}", e)
+        }
+
+        if (configManager.config.simTheme == SimTheme.System) {
+            val listener = java.util.function.Consumer<Boolean> { isDark ->
+                SwingUtilities.invokeLater {
+                    if (isDark) FlatDarkLaf.setup() else FlatLightLaf.setup()
+                    FlatLaf.updateUI()
+                    Icons.setDark(isDark)
+                    viewport.dark = isDark
+                }
+            }
+            osThemeListener = listener
+            runCatching { OsThemeDetector.getDetector().registerListener(listener) }
+                .onFailure { logger.warn("Failed to register OS theme listener", it) }
         }
 
         Icons.setDark(FlatLaf.isLafDark())
@@ -328,6 +348,10 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
     }
 
     override suspend fun destroy() {
+        osThemeListener?.let { listener ->
+            runCatching { OsThemeDetector.getDetector().removeListener(listener) }
+            osThemeListener = null
+        }
         SwingUtilities.invokeLater {
             frame.isVisible = false
             viewport.dispose()

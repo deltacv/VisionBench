@@ -8,6 +8,12 @@
 
 package com.github.serivesmejia.eocvsim;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.formdev.flatlaf.FlatClientProperties;
+import com.formdev.flatlaf.FlatDarkLaf;
+import com.formdev.flatlaf.FlatLightLaf;
+
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
@@ -48,6 +54,17 @@ public class Bootstrap {
 
         log("Java 25+ NOT detected");
 
+        File saved = loadSavedJavaHome();
+        if (saved != null) {
+            if (isJava25OrNewer(saved)) {
+                log("Using saved Java 25+ from bootstrap.json: " + saved.getAbsolutePath());
+                relaunch(saved, args);
+                return;
+            } else {
+                log("Saved Java in bootstrap.json is no longer valid: " + saved.getAbsolutePath());
+            }
+        }
+
         File detected = findJava25();
 
         if (detected != null) {
@@ -86,7 +103,18 @@ public class Bootstrap {
         final File[] result = new File[1];
         final Object lock = new Object();
 
-        JFrame dialog = new JFrame("EOCV-Sim: Java 25 Required");
+        boolean isDark = currentJava >= 11 && isSystemDarkMode();
+        try {
+            if (isDark) {
+                FlatDarkLaf.setup();
+            } else {
+                FlatLightLaf.setup();
+            }
+        } catch (Throwable t) {
+            log("Failed to setup FlatLaf: " + t.getMessage());
+        }
+
+        JFrame dialog = new JFrame("VisionBench: Java 25 Required");
 
         try {
             URL icon = Bootstrap.class.getResource("/images/icon/ico_eocvsim_new_128.png");
@@ -98,11 +126,11 @@ public class Bootstrap {
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 
         JPanel root = new JPanel();
-        root.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+        root.setBorder(BorderFactory.createEmptyBorder(18, 22, 18, 22));
         root.setLayout(new BoxLayout(root, BoxLayout.Y_AXIS));
 
         // ---------------- TITLE ----------------
-        JLabel title = new JLabel("EOCV-Sim requires Java 25 or newer");
+        JLabel title = new JLabel("VisionBench requires Java 25 or newer");
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
         title.setHorizontalAlignment(SwingConstants.CENTER);
         title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
@@ -116,13 +144,13 @@ public class Bootstrap {
         info.setFocusable(false);
 
         StringBuilder text = new StringBuilder();
-        text.append("EOCV-Sim was started with Java ")
+        text.append("VisionBench was started with Java ")
                 .append(currentJava)
                 .append(", but requires Java 25 or newer to run.\n");
         if (!hasDetected) {
             text.append("No compatible Java installation was found automatically.\n\n");
         }
-        text.append("Select a Java 25+ installation or continue with the detected one if it is correct.");
+        text.append("Select a Java 25+ installation or continue with the detected one.");
         info.setText(text.toString());
         info.setMaximumSize(new Dimension(420, 120));
 
@@ -138,10 +166,14 @@ public class Bootstrap {
 
             detectedPath = new JLabel("<html><div style='text-align:center;'>" + detected.getAbsolutePath() + "</div></html>");
             detectedPath.setFont(info.getFont().deriveFont(Font.BOLD));
-            detectedPath.setForeground(new Color(0, 120, 215));
+            detectedPath.setForeground(isDark ? new Color(0x4C, 0x9A, 0xFF) : new Color(0, 120, 215));
             detectedPath.setAlignmentX(Component.CENTER_ALIGNMENT);
             detectedPath.setHorizontalAlignment(SwingConstants.CENTER);
         }
+
+        // ---------------- REMEMBER CHECKBOX ----------------
+        JCheckBox rememberCheckbox = new JCheckBox("Remember this selection (don't ask again)", true);
+        rememberCheckbox.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         // ---------------- BUTTONS ----------------
         JButton continueBtn = new JButton("Continue with detected");
@@ -149,15 +181,24 @@ public class Bootstrap {
         JButton exitBtn = new JButton("Exit");
 
         continueBtn.setEnabled(hasDetected);
+        continueBtn.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_ROUND_RECT);
+        selectBtn.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_ROUND_RECT);
+        exitBtn.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_ROUND_RECT);
+        if (hasDetected) {
+            dialog.getRootPane().setDefaultButton(continueBtn);
+        }
 
         // Make the continue button long and the other two standard width
-        continueBtn.setPreferredSize(new Dimension(360, 30));
-        selectBtn.setPreferredSize(new Dimension(180, 30));
-        exitBtn.setPreferredSize(new Dimension(180, 30));
+        continueBtn.setPreferredSize(new Dimension(360, 34));
+        selectBtn.setPreferredSize(new Dimension(180, 32));
+        exitBtn.setPreferredSize(new Dimension(180, 32));
 
         // ---------------- ACTIONS ----------------
         continueBtn.addActionListener(e -> {
             log("User: continue with detected");
+            if (rememberCheckbox.isSelected()) {
+                saveJavaHome(detected);
+            }
             result[0] = detected;
             dialog.dispose();
             synchronized (lock) { lock.notifyAll(); }
@@ -175,6 +216,9 @@ public class Bootstrap {
 
                 if (isJava25OrNewer(selected)) {
                     log("Valid Java 25+ selected");
+                    if (rememberCheckbox.isSelected()) {
+                        saveJavaHome(selected);
+                    }
                     result[0] = selected;
                     dialog.dispose();
                     synchronized (lock) { lock.notifyAll(); }
@@ -216,7 +260,9 @@ public class Bootstrap {
             root.add(detectedPath);
         }
 
-        root.add(Box.createVerticalStrut(12));
+        root.add(Box.createVerticalStrut(10));
+        root.add(rememberCheckbox);
+        root.add(Box.createVerticalStrut(10));
 
         JPanel buttonBlock = new JPanel(new GridBagLayout());
         buttonBlock.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
@@ -406,9 +452,69 @@ public class Bootstrap {
         return getJavaMajorVersion(home) >= 25;
     }
 
+    private static boolean isSystemDarkMode() {
+        try {
+            Class<?> detectorClass = Class.forName("com.jthemedetecor.OsThemeDetector");
+            Object detector = detectorClass.getMethod("getDetector").invoke(null);
+            Object isDark = detectorClass.getMethod("isDark").invoke(detector);
+            if (isDark instanceof Boolean) {
+                return (Boolean) isDark;
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    // ---------------- CONFIG ----------------
+
+    public static class BootstrapConfig {
+        public String javaHome;
+    }
+
+    private static final ObjectMapper JSON = new ObjectMapper()
+            .enable(SerializationFeature.INDENT_OUTPUT);
+
+    private static File getBootstrapConfigFile() {
+        return new File(new File(System.getProperty("user.home"), ".eocvsim"), "bootstrap.json");
+    }
+
+    private static File loadSavedJavaHome() {
+        File file = getBootstrapConfigFile();
+        if (!file.exists()) return null;
+
+        try {
+            BootstrapConfig cfg = JSON.readValue(file, BootstrapConfig.class);
+            if (cfg == null || cfg.javaHome == null || cfg.javaHome.trim().isEmpty()) {
+                return null;
+            }
+            return new File(cfg.javaHome);
+        } catch (Exception e) {
+            log("Failed to read bootstrap.json: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static void saveJavaHome(File javaHome) {
+        if (javaHome == null) return;
+        File file = getBootstrapConfigFile();
+
+        try {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+
+            BootstrapConfig cfg = new BootstrapConfig();
+            cfg.javaHome = javaHome.getAbsolutePath();
+            JSON.writeValue(file, cfg);
+            log("Saved Java selection to " + file.getAbsolutePath());
+        } catch (Exception e) {
+            log("Failed to write bootstrap.json: " + e.getMessage());
+        }
+    }
+
     // ---------------- LOG ----------------
 
     private static void log(String msg) {
-        System.out.println("[EOCV-Sim/Bootstrap] " + msg);
+        System.out.println("[VisionBench/Bootstrap] " + msg);
     }
 }

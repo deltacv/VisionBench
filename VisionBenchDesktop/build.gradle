@@ -32,7 +32,7 @@ tasks.named('compileBootstrapJava', JavaCompile) {
 
 components.java {
     tasks.named("shadowJar").configure {
-        enabled = project.gradle.startParameter.taskNames.contains("shadowJar")
+        enabled = project.gradle.startParameter.taskNames.any { it == "shadowJar" || it.endsWith(":shadowJar") }
     }
 }
 
@@ -103,8 +103,14 @@ dependencies {
     api project(':VisionBenchCore')
     runtimeOnly files(project(':VisionBenchCore').tasks.named('assembleNativeResourcesMain'))
 
+    bootstrapImplementation "com.formdev:flatlaf:$flatlaf_version"
+    bootstrapImplementation "com.fasterxml.jackson.core:jackson-databind:$jackson_version"
+
     implementation "com.formdev:flatlaf:$flatlaf_version"
     implementation "com.formdev:flatlaf-intellij-themes:$flatlaf_version"
+    implementation("org.openani.jsystemthemedetector:jSystemThemeDetector:3.9") {
+        exclude group: 'org.slf4j', module: 'slf4j-api'
+    }
     implementation "com.miglayout:miglayout-swing:$miglayout_version"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-swing:$kotlinx_coroutines_version"
 }

@@ -8,6 +8,7 @@ package com.github.serivesmejia.eocvsim.gui.theme;
 import com.formdev.flatlaf.*;
 import com.formdev.flatlaf.intellijthemes.*;
 import com.github.serivesmejia.eocvsim.config.SimTheme;
+import com.jthemedetecor.OsThemeDetector;
 
 import javax.swing.*;
 
@@ -17,7 +18,11 @@ public enum Theme {
         UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
     }),
     System(() -> {
-        UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+        if (OsThemeDetector.getDetector().isDark()) {
+            FlatDarkLaf.setup();
+        } else {
+            FlatLightLaf.setup();
+        }
     }),
     Light(FlatLightLaf::setup),
     Dark(FlatDarkLaf::setup),

@@ -10,7 +10,7 @@ apply from: '../build.common.gradle'
 
 components.java {
     tasks.named("shadowJar").configure {
-        enabled = project.gradle.startParameter.taskNames.contains("shadowJar")
+        enabled = project.gradle.startParameter.taskNames.any { it == "shadowJar" || it.endsWith(":shadowJar") }
     }
 }
 
