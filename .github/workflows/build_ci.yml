@@ -28,7 +28,8 @@ jobs:
       with:
         name: eocvsim-ubuntu-latest
         path: |
-          VisionBench/build/libs/*.jar
+          VisionBenchDesktop/build/libs/*.jar
+          VisionBenchServer/build/libs/*.jar
 
   build_linux_arm:
     runs-on: ubuntu-24.04-arm
@@ -51,7 +52,8 @@ jobs:
       with:
         name: eocvsim-ubuntu-arm64
         path: |
-          VisionBench/build/libs/*.jar
+          VisionBenchDesktop/build/libs/*.jar
+          VisionBenchServer/build/libs/*.jar
 
   build_windows:
     runs-on: windows-latest
@@ -73,7 +75,8 @@ jobs:
       with:
         name: eocvsim-windows-latest
         path: |
-          VisionBench/build/libs/*.jar
+          VisionBenchDesktop/build/libs/*.jar
+          VisionBenchServer/build/libs/*.jar
 
   build_mac:
     runs-on: macos-26
@@ -96,7 +99,8 @@ jobs:
       with:
         name: eocvsim-macos-latest
         path: |
-          VisionBench/build/libs/*.jar
+          VisionBenchDesktop/build/libs/*.jar
+          VisionBenchServer/build/libs/*.jar
 
   build_mac_intel:
     runs-on: macos-26-intel
@@ -119,7 +123,8 @@ jobs:
       with:
         name: eocvsim-macos-13
         path: |
-          VisionBench/build/libs/*.jar
+          VisionBenchDesktop/build/libs/*.jar
+          VisionBenchServer/build/libs/*.jar
 
   release:
     needs: [build_linux, build_linux_arm, build_windows, build_mac, build_mac_intel]
@@ -143,7 +148,7 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.JRELEASER_MAVENCENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
-        run: ./gradlew -Penv=release :Common:publishToMavenCentral :Vision:publishToMavenCentral :VisionBench:publishToMavenCentral -x test -x :VisionBench:shadowJar
+        run: ./gradlew -Penv=release :Common:publishToMavenCentral :Vision:publishToMavenCentral :VisionBenchCore:publishToMavenCentral :VisionBenchDesktop:publishToMavenCentral -x test -x :VisionBenchDesktop:shadowJar
 
       - name: Download Linux artifacts
         uses: actions/download-artifact@v4
@@ -188,15 +193,15 @@ jobs:
         run: |
           mkdir -p release-jars
           # Copy the first (and should be only) jar from each platform folder
-          cp artifacts/ubuntu/VisionBench-*.jar release-jars/ 2>/dev/null || echo "No Linux jar found" jar found"
-          cp artifacts/ubuntu-arm64/VisionBench-*.jar release-jars/ 2>/dev/null || echo "No Linux ARM64 jar found"
-          cp artifacts/windows/VisionBench-*.jar release-jars/ 2>/dev/null || echo "No Windows jar found"
-          cp artifacts/macos/VisionBench-*.jar release-jars/ 2>/dev/null || echo "No macOS jar found"
-          cp artifacts/macos-intel/VisionBench-*.jar release-jars/ 2>/dev/null || echo "No Intel macOS jar found"
+          cp artifacts/ubuntu/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Linux jar found"
+          cp artifacts/ubuntu-arm64/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Linux ARM64 jar found"
+          cp artifacts/windows/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Windows jar found"
+          cp artifacts/macos/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No macOS jar found"
+          cp artifacts/macos-intel/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Intel macOS jar found"
           # Remove source jars if any were copied
           rm -f release-jars/*-sources.jar
-          # Remove the generic jar (no platform suffix)
-          find release-jars -name "VisionBench-*.jar" ! -name "*x86*" ! -name "*arm*" ! -name "*win*" -delete
+          # Remove generic jars (no platform suffix)
+          find release-jars -name "VisionBench*-*.jar" ! -name "*x86*" ! -name "*arm*" ! -name "*win*" ! -name "*linux*" ! -name "*osx*" -delete
           echo "Release jars to upload:"
           ls -la release-jars/
 
@@ -247,15 +252,15 @@ jobs:
         run: |
           mkdir -p release-jars
           # Copy the first (and should be only) jar from each platform folder
-          cp artifacts/dev/ubuntu/VisionBench-*.jar release-jars/ 2>/dev/null || echo "No Linux jar found"
-          cp artifacts/dev/ubuntu-arm64/VisionBench-*.jar release-jars/ 2>/dev/null || echo "No Linux ARM64 jar found"
-          cp artifacts/dev/windows/VisionBench-*.jar release-jars/ 2>/dev/null || echo "No Windows jar found"
-          cp artifacts/dev/macos/VisionBench-*.jar release-jars/ 2>/dev/null || echo "No macOS jar found"
-          cp artifacts/dev/macos-intel/VisionBench-*.jar release-jars/ 2>/dev/null || echo "No Intel macOS jar found"
+          cp artifacts/dev/ubuntu/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Linux jar found"
+          cp artifacts/dev/ubuntu-arm64/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Linux ARM64 jar found"
+          cp artifacts/dev/windows/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Windows jar found"
+          cp artifacts/dev/macos/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No macOS jar found"
+          cp artifacts/dev/macos-intel/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Intel macOS jar found"
           # Remove source jars if any were copied
           rm -f release-jars/*-sources.jar
-          # Remove the generic jar (no platform suffix)
-          find release-jars -name "EOCV-Sim-*.jar" ! -name "*x86*" ! -name "*arm*" ! -name "*win*" -delete
+          # Remove generic jars (no platform suffix)
+          find release-jars -name "VisionBench*-*.jar" ! -name "*x86*" ! -name "*arm*" ! -name "*win*" ! -name "*linux*" ! -name "*osx*" -delete
           echo "Dev release jars to upload:"
           ls -la release-jars/
 
