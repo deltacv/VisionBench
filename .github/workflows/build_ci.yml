@@ -192,14 +192,7 @@ jobs:
       - name: Select platform jars for release
         run: |
           mkdir -p release-jars
-          # Copy the first (and should be only) jar from each platform folder
-          cp artifacts/ubuntu/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Linux jar found"
-          cp artifacts/ubuntu-arm64/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Linux ARM64 jar found"
-          cp artifacts/windows/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Windows jar found"
-          cp artifacts/macos/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No macOS jar found"
-          cp artifacts/macos-intel/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Intel macOS jar found"
-          # Remove source jars if any were copied
-          rm -f release-jars/*-sources.jar
+          find artifacts -type f -name "VisionBench*-*.jar" ! -name "*-sources.jar" -exec cp {} release-jars/ \;
           # Remove generic jars (no platform suffix)
           find release-jars -name "VisionBench*-*.jar" ! -name "*x86*" ! -name "*arm*" ! -name "*win*" ! -name "*linux*" ! -name "*osx*" -delete
           echo "Release jars to upload:"
@@ -251,14 +244,7 @@ jobs:
       - name: Select platform jars for dev release
         run: |
           mkdir -p release-jars
-          # Copy the first (and should be only) jar from each platform folder
-          cp artifacts/dev/ubuntu/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Linux jar found"
-          cp artifacts/dev/ubuntu-arm64/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Linux ARM64 jar found"
-          cp artifacts/dev/windows/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Windows jar found"
-          cp artifacts/dev/macos/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No macOS jar found"
-          cp artifacts/dev/macos-intel/VisionBench*-*.jar release-jars/ 2>/dev/null || echo "No Intel macOS jar found"
-          # Remove source jars if any were copied
-          rm -f release-jars/*-sources.jar
+          find artifacts/dev -type f -name "VisionBench*-*.jar" ! -name "*-sources.jar" -exec cp {} release-jars/ \;
           # Remove generic jars (no platform suffix)
           find release-jars -name "VisionBench*-*.jar" ! -name "*x86*" ! -name "*arm*" ! -name "*win*" ! -name "*linux*" ! -name "*osx*" -delete
           echo "Dev release jars to upload:"
