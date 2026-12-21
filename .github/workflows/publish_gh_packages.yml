@@ -1,6 +1,8 @@
 name: Publish Staging to GitHub Packages
 
 on:
+  push:
+    tags: ['s*']
   workflow_dispatch:
     inputs:
       version:
@@ -34,7 +36,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHORT_SHA: ${{ github.sha }}
         run: |
-          if [ -n "${{ inputs.version }}" ]; then
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG_VERSION="${GITHUB_REF_NAME#s}"
+            VERSION_ARGS="-PpublishVersion=${TAG_VERSION}"
+          elif [ -n "${{ inputs.version }}" ]; then
             VERSION_ARGS="-PpublishVersion=${{ inputs.version }}"
           else
             VERSION_ARGS="-Penv=dev -Phash=${SHORT_SHA:0:7}"
