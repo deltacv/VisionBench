@@ -8,7 +8,7 @@ apply from: '../build.common.gradle'
 
 dependencies {
     api project(':VisionBenchCore')
-    runtimeOnly project(':VisionBenchCore').sourceSets.natives.resources
+    runtimeOnly files(project(':VisionBenchCore').tasks.named('assembleNativeResourcesMain'))
     implementation 'io.javalin:javalin:6.7.0'
 }
 
@@ -21,7 +21,7 @@ shadowJar {
     archiveClassifier.set(wpilibTools.currentPlatform.platformName)
 
     from(sourceSets.main.output)
-    from(project(':VisionBenchCore').sourceSets.natives.resources)
+    from(project(':VisionBenchCore').tasks.named('assembleNativeResourcesMain'))
 
     manifest {
         attributes(
