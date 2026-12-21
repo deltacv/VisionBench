@@ -47,5 +47,10 @@ abstract class EOCVSimApi(owner: EOCVSimPlugin) : Api(owner) {
      * API for saved configuration.
      */
     abstract val configApi: ConfigApi
+
+    /**
+     * API for managing and extending projects / workspaces.
+     */
+    abstract val workspaceApi: WorkspaceApi
 }
 

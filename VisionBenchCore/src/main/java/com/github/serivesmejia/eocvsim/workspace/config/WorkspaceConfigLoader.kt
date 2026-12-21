@@ -35,7 +35,9 @@ class WorkspaceConfigLoader(var workspaceFile: File) {
         val configStr = SysUtil.loadFileStr(workspaceConfigFile)
 
         return try {
-            JacksonJsonSupport.persistenceMapper.readValue(configStr, WorkspaceConfig::class.java)
+            JacksonJsonSupport.persistenceMapper.readValue(configStr, WorkspaceConfig::class.java)?.also {
+                sanitizeConfig(it)
+            }
         } catch(e: Exception) {
             logger.error("Failed to load workspace config", e)
             null
@@ -47,9 +49,32 @@ class WorkspaceConfigLoader(var workspaceFile: File) {
      * @param config the workspace configuration to save
      */
     fun saveWorkspaceConfig(config: WorkspaceConfig) {
+        sanitizeConfig(config)
+        config.schemaVersion = 2
         config.eocvSimVersion = BuildInfo.STANDARD_VERSION_STRING
         val configStr = JacksonJsonSupport.persistenceMapper.writeValueAsString(config)
         SysUtil.saveFileStr(workspaceConfigFile, configStr)
+    }
+
+    private fun sanitizeConfig(config: WorkspaceConfig) {
+        if (config.sourcesPath == null || config.sourcesPath.trim().isEmpty()) {
+            config.sourcesPath = "."
+        }
+        if (config.resourcesPath == null || config.resourcesPath.trim().isEmpty()) {
+            config.resourcesPath = "."
+        }
+        if (config.excludedPaths == null) {
+            config.excludedPaths = ArrayList()
+        }
+        if (config.excludedFileExtensions == null) {
+            config.excludedFileExtensions = ArrayList()
+        }
+        if (config.plugins == null) {
+            config.plugins = LinkedHashMap()
+        }
+        if (config.eocvSimVersion == null) {
+            config.eocvSimVersion = ""
+        }
     }
 
 }

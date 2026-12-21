@@ -9,6 +9,7 @@ import org.deltacv.eocvsim.plugin.EOCVSimPlugin
 import org.deltacv.eocvsim.virtualreflect.VirtualReflection
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.openftc.easyopencv.OpenCvPipeline
+import javax.swing.Icon
 
 /**
  * Creates and adapts OpenCV pipeline instances for the pipeline manager.
@@ -246,7 +247,34 @@ abstract class PipelineManagerApi(owner: EOCVSimPlugin) : Api(owner) {
      *
      * @return aggregated pipeline statistics
      */
+    /**
+     * Registers or clears a contextual UI action associated with [pipelineClass].
+     */
+    abstract fun setPipelineAction(
+        pipelineClass: Class<*>,
+        action: PipelineActionDescriptor?
+    )
+
+    /**
+     * Returns the contextual action registered for [pipelineClass], if any.
+     */
+    abstract fun getPipelineAction(pipelineClass: Class<*>): PipelineActionDescriptor?
+
     abstract fun pollStatistics(): Statistics
+
+    /**
+     * Contextual action displayed for a plugin-managed pipeline.
+     */
+    data class PipelineActionDescriptor(
+        val label: String,
+        val icon: Icon? = null,
+        val tooltip: String? = null,
+        val onAction: () -> Unit
+    ) {
+        init {
+            require(label.isNotBlank()) { "PipelineActionDescriptor label must not be blank" }
+        }
+    }
 
     /**
      * Aggregated pipeline timing and performance data.
@@ -277,7 +305,8 @@ abstract class PipelineManagerApi(owner: EOCVSimPlugin) : Api(owner) {
     enum class PipelineSource {
         CLASSPATH,
         RUNTIME,
-        ANONYMOUS
+        ANONYMOUS,
+        PLUGIN
     }
 
     /**

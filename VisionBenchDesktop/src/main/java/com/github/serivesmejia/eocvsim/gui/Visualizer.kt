@@ -37,6 +37,7 @@ import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import com.github.serivesmejia.eocvsim.workspace.util.VSCodeLauncher
 import com.github.serivesmejia.eocvsim.workspace.util.template.GradleWorkspaceTemplate
 import com.qualcomm.robotcore.eventloop.opmode.OpMode
+import org.deltacv.eocvsim.plugin.api.WorkspaceTemplateDescriptor
 import org.deltacv.common.pipeline.PipelineStatisticsCalculator
 import org.deltacv.common.util.loggerForThis
 import org.deltacv.vision.external.gui.SwingOpenCvViewport
@@ -326,6 +327,7 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
 
         frame.addWindowListener(object : WindowAdapter() {
             override fun windowClosing(e: WindowEvent) {
+                if (!workspaceManager.canCloseCurrentWorkspace()) return
                 lifecycleChannel.trySend(LifecycleSignal.Destroy(Reason.USER_REQUESTED))
             }
         })
@@ -372,7 +374,11 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
     private fun updateTitle() {
         val isBuildRunning = if (pipelineManager.compiledPipelineManager.isBuildRunning) "(Building)" else ""
 
-        val workspaceMsg = " - ${workspaceManager.workspaceFile.absolutePath} $isBuildRunning"
+        val workspaceMsg = if (workspaceManager.isDefaultWorkspace) {
+            " - (Scratchpad - No Project) $isBuildRunning"
+        } else {
+            " - ${workspaceManager.workspaceFile.name} (${workspaceManager.workspaceFile.absolutePath}) $isBuildRunning"
+        }
 
         val isPaused = if (pipelineManager.paused) " (Paused)" else ""
         val isRecording = if (recordingManager.isCurrentlyRecording()) " RECORDING" else ""
@@ -430,17 +436,23 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
 
         pipelineManager.compiledPipelineManager.onBuildStart {
             onMainUpdate.once {
-                menuBar.workspCompile.isEnabled = false
-                pipelineSelectorPanel.buttonsPanel.pipelineCompileBtt.isEnabled = false
+                syncJavaCompileButtonsEnabled()
             }
         }
 
         pipelineManager.compiledPipelineManager.onBuildEnd {
             onMainUpdate.once {
-                menuBar.workspCompile.isEnabled = true
-                pipelineSelectorPanel.buttonsPanel.pipelineCompileBtt.isEnabled = true
+                syncJavaCompileButtonsEnabled()
             }
         }
+
+        workspaceManager.onWorkspaceChange {
+            onMainUpdate.once {
+                syncJavaCompileButtonsEnabled()
+            }
+        }
+
+        syncJavaCompileButtonsEnabled()
 
         pipelineManager.compiledPipelineManager.onBuildOutputRequested {
             if (!com.github.serivesmejia.eocvsim.gui.dialog.Output.isAlreadyOpened) {
@@ -491,40 +503,67 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
     }
 
 
+    fun syncJavaCompileButtonsEnabled() {
+        val enabled = workspaceManager.workspaceConfig.javaCompilationEnabled &&
+            !pipelineManager.compiledPipelineManager.isBuildRunning
+        SwingUtilities.invokeLater {
+            menuBar.workspCompile.isEnabled = enabled
+            menuBar.workspJavaCompileToggle.isSelected = workspaceManager.workspaceConfig.javaCompilationEnabled
+            pipelineSelectorPanel.buttonsPanel.pipelineCompileBtt.isEnabled = enabled
+        }
+    }
+
     fun selectPipelinesWorkspace() {
         dialogFactory.createFileChooser(frame, DialogFactory.FileChooser.Mode.DIRECTORY_SELECT)
             .addCloseListener { option, selectedFile, _ ->
                 if (option == JFileChooser.APPROVE_OPTION && selectedFile != null) {
-                    if (!selectedFile.exists()) selectedFile.mkdir()
+                    if (!workspaceManager.canCloseCurrentWorkspace()) return@addCloseListener
+                    if (!selectedFile.exists()) selectedFile.mkdirs()
                     onMainUpdate.once {
-
                         workspaceManager.workspaceFile = selectedFile
                     }
                 }
             }
     }
 
+    fun createProjectFromTemplate(targetFolder: java.io.File, template: WorkspaceTemplateDescriptor) {
+        workspaceManager.createWorkspaceWithTemplateAsync(targetFolder, template.id) { ok ->
+            if (!ok) {
+                SwingUtilities.invokeLater {
+                    dialogFactory.createInformation(
+                        frame,
+                        "Failed to create project '${targetFolder.name}'",
+                        "Ensure the destination folder is empty and writable.",
+                        "Project Creation Failed"
+                    )
+                }
+                return@createWorkspaceWithTemplateAsync
+            }
+
+            if (template.id == "gradle") {
+                SwingUtilities.invokeLater {
+                    askOpenVSCode()
+                }
+            }
+        }
+    }
 
     fun createVSCodeWorkspace() {
         dialogFactory.createFileChooser(frame, DialogFactory.FileChooser.Mode.DIRECTORY_SELECT)
             .addCloseListener { option, selectedFile, _ ->
                 if (option == JFileChooser.APPROVE_OPTION && selectedFile != null) {
-                    if (!selectedFile.exists()) selectedFile.mkdir()
+                    if (!workspaceManager.canCloseCurrentWorkspace()) return@addCloseListener
+                    if (!selectedFile.exists()) selectedFile.mkdirs()
 
                     if (selectedFile.isDirectory && (selectedFile.listFiles()?.size ?: 0) == 0) {
-                        workspaceManager.createWorkspaceWithTemplateAsync(selectedFile, GradleWorkspaceTemplate) {
-                            askOpenVSCode()
-                        }
+                        createProjectFromTemplate(selectedFile, GradleWorkspaceTemplate)
                     } else {
-                        dialogFactory.createYesOrNo(
+                        dialogFactory.createInformation(
                             frame,
-                            "Open Workspace",
-                            "The workspace has been successfully created. Do you want to open it?",
-                        ) { result ->
-                            if (result == JOptionPane.YES_OPTION) {
-                                VSCodeLauncher.launch(selectedFile)
-                            }
-                        }
+                            "Cannot create Gradle project in non-empty folder",
+                            "Please choose an empty directory.",
+                            "Project Creation Failed"
+                        )
                     }
                 }
             }

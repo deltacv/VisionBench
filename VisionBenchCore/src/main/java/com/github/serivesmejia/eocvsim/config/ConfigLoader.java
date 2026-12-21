@@ -6,12 +6,15 @@
 package com.github.serivesmejia.eocvsim.config;
 
 import com.github.serivesmejia.eocvsim.util.SysUtil;
+import com.github.serivesmejia.eocvsim.util.io.EOCVSimFolder;
 import com.github.serivesmejia.eocvsim.util.serialization.JacksonJsonSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.util.ArrayList;
+import java.util.HashMap;
 
 public class ConfigLoader {
 
@@ -29,7 +32,22 @@ public class ConfigLoader {
         if (jsonConfig.trim().equals("")) return null;
 
         try {
-            return JacksonJsonSupport.persistenceMapper.readValue(jsonConfig, Config.class);
+            Config conf = JacksonJsonSupport.persistenceMapper.readValue(jsonConfig, Config.class);
+            if (conf != null) {
+                if (conf.recentWorkspaces == null) {
+                    conf.recentWorkspaces = new ArrayList<>();
+                }
+                if (conf.lastProjectParentPath == null || conf.lastProjectParentPath.trim().isEmpty()) {
+                    conf.lastProjectParentPath = EOCVSimFolder.INSTANCE.getProjectsFolder().getAbsolutePath();
+                }
+                if (conf.flags == null) {
+                    conf.flags = new HashMap<>();
+                }
+                if (conf.specificTunableFieldConfig == null) {
+                    conf.specificTunableFieldConfig = new HashMap<>();
+                }
+            }
+            return conf;
         } catch (Exception ex) {
             logger.info("Jackson exception while parsing config file", ex);
             return null;
@@ -59,4 +77,3 @@ public class ConfigLoader {
     }
 
 }
-

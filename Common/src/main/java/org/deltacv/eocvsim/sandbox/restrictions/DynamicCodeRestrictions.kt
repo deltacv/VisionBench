@@ -125,6 +125,11 @@ val dynamicCodePackageWhitelist = setOf(
     "java.nio",
     "java.io.IOException",
     "java.io.PrintStream",
+    "java.io.InputStream",
+    "java.io.OutputStream",
+    "java.io.ByteArrayInputStream",
+    "java.io.ByteArrayOutputStream",
+    "java.io.Closeable",
 
     // Kotlin stdlib (restricted by blacklist below)
     "kotlin",
@@ -170,7 +175,13 @@ val dynamicCodeExactMatchBlacklist = setOf(
     "java.awt.Toolkit",
 
     // Native bridges
-    "com.sun.jna"
+    "com.sun.jna",
+
+    // Host NIO entry points
+    "java.nio.file.Files",
+    "java.nio.file.Paths",
+    "java.nio.file.FileSystems",
+    "java.nio.file.FileStore"
 )
 
 val dynamicCodePackageBlacklist = setOf(
@@ -211,8 +222,9 @@ val dynamicCodePackageBlacklist = setOf(
     "java.io.InputStreamReader",
     "java.io.OutputStreamWriter",
 
-    // NIO filesystem & memory
-    "java.nio.file",
+    // NIO host SPI & memory
+    "java.nio.file.spi",
+    "java.nio.file.attribute.UserPrincipalLookupService",
     "java.nio.channels.FileChannel",
     "java.nio.MappedByteBuffer",
 
@@ -312,5 +324,14 @@ val dynamicCodeMethodBlacklist = setOf(
     "java.io.File#isDirectory",
     "java.io.File#isFile",
     "java.io.File#isHidden",
-    "java.io.File#lastModified"
+    "java.io.File#lastModified",
+
+    // NIO host escape hatches
+    "java.nio.file.Path#of",
+    "java.nio.file.Path#toFile",
+    "java.nio.file.Path#toUri",
+    "java.nio.file.Path#register",
+    "java.nio.file.FileSystem#provider",
+    "java.nio.file.FileSystem#newWatchService",
+    "org.deltacv.eocvsim.sandbox.nio.SandboxFileSystem#relativizeFromHost"
 )

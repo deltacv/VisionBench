@@ -11,40 +11,50 @@ import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.pipeline.compiled.CompiledPipelineManager
 import com.github.serivesmejia.eocvsim.util.SysUtil
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
-import com.github.serivesmejia.eocvsim.util.orchestration.initDependency
-import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
+import com.github.serivesmejia.eocvsim.util.event.ParamEventHandler
 import com.github.serivesmejia.eocvsim.util.io.FileWatcher
+import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
+import com.github.serivesmejia.eocvsim.util.orchestration.initDependency
 import com.github.serivesmejia.eocvsim.workspace.config.WorkspaceConfig
 import com.github.serivesmejia.eocvsim.workspace.config.WorkspaceConfigLoader
 import com.github.serivesmejia.eocvsim.workspace.util.WorkspaceTemplate
-import org.deltacv.common.util.loggerForThis
+import com.github.serivesmejia.eocvsim.workspace.util.template.DefaultWorkspaceTemplate
+import com.github.serivesmejia.eocvsim.workspace.util.template.GradleWorkspaceTemplate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.deltacv.common.util.loggerForThis
+import org.deltacv.eocvsim.plugin.api.PluginWorkspaceConfig
+import org.deltacv.eocvsim.plugin.api.WorkspaceActionDescriptor
+import org.deltacv.eocvsim.plugin.api.WorkspaceCloseGuard
+import org.deltacv.eocvsim.plugin.api.WorkspaceConfigDraft
+import org.deltacv.eocvsim.plugin.api.WorkspaceTemplateDescriptor
+import org.deltacv.eocvsim.sandbox.nio.SandboxFileSystem
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
 import java.io.File
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * WorkspaceManager class to manage the user-defined workspace
- * and to handle the workspace configuration file
- * Workspaces are a way to organize the user's pipelines and resources
- * to dynamically load them into the simulator on runtime
- * and to compile them into OpenCV pipelines on the fly as well.
- * New user code can be added to the workspace and the simulator
- * without the need to restart it. The workspace is defined by a
- * workspace configuration file, which is a JSON file that contains
- * the paths to the sources and resources folders, as well as the
- * excluded paths and file extensions, and the source files themselves
- * which are built using an embedded compiler and loaded with a custom
- * classloader.
+ * WorkspaceManager class to manage the user-defined workspace/project
+ * and to handle the workspace configuration file (`eocvsim_workspace.json`).
  */
 @OptIn(DelicateCoroutinesApi::class)
 class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
+
+    companion object {
+        const val MAX_RECENT_WORKSPACES = 8
+        private val BUILTIN_TEMPLATE_IDS = setOf("default", "gradle")
+        private val IGNORED_WATCHER_DIR_NAMES = listOf(".git", ".gradle", "build", ".idea")
+        private val IS_WINDOWS = System.getProperty("os.name", "")
+            .lowercase(Locale.ROOT)
+            .contains("win")
+    }
 
     private val pipelineManager: PipelineManager by inject()
     private val compiledPipelineManager: CompiledPipelineManager by inject()
@@ -53,6 +63,7 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
     init {
         initDependency<ConfigManager>()
     }
+
     private val params: EOCVSim.Parameters by inject()
     private val scope: CoroutineScope by inject()
 
@@ -65,48 +76,70 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
      */
     val workspaceConfigLoader by lazy { WorkspaceConfigLoader(workspaceFile) }
 
+    private data class RegisteredTemplateEntry(
+        val descriptor: WorkspaceTemplateDescriptor,
+        val ownerId: String?
+    )
+
+    private val templateEntries = CopyOnWriteArrayList<RegisteredTemplateEntry>().apply {
+        add(RegisteredTemplateEntry(DefaultWorkspaceTemplate, null))
+        add(RegisteredTemplateEntry(GradleWorkspaceTemplate, null))
+    }
+
+    private val actionEntries = CopyOnWriteArrayList<WorkspaceActionDescriptor>()
+    private val closeGuardEntries = CopyOnWriteArrayList<WorkspaceCloseGuard>()
+
+    private var isWorkspaceInitialized = false
+    private val configLock = Any()
+
+    val registeredTemplates: List<WorkspaceTemplateDescriptor>
+        get() = templateEntries.map { it.descriptor }
+
+    val registeredActions: List<WorkspaceActionDescriptor>
+        get() = actionEntries.toList()
+
+    val isDefaultWorkspace: Boolean
+        get() = isDefaultWorkspaceFolder(workspaceFile)
+
     /**
-     * The current workspace file
+     * The current workspace directory
      */
     var workspaceFile = File(".")
         set(value) {
-            if (value != workspaceFile) {
-                workspaceConfigLoader.workspaceFile = value
+            val normalizedNew = value.toPath().toAbsolutePath().normalize()
+            val normalizedOld = field.toPath().toAbsolutePath().normalize()
+            val changed = !isWorkspaceInitialized || normalizedNew != normalizedOld
 
+            field = value
+            isWorkspaceInitialized = true
+            workspaceConfigLoader.workspaceFile = value
+
+            // 1. Load or create WorkspaceConfig BEFORE watcher / events
+            synchronized(configLock) {
+                cachedWorkspConfig = workspaceConfigLoader.loadWorkspaceConfig()
+                if (cachedWorkspConfig == null) {
+                    cachedWorkspConfig = WorkspaceConfig()
+
+                    if (workspaceConfigLoader.workspaceConfigFile.exists())
+                        logger.warn("Recreating workspace config file, old one failed to parse")
+                    else
+                        logger.info("Creating workspace config file...")
+
+                    workspaceConfigLoader.saveWorkspaceConfig(cachedWorkspConfig!!)
+                } else {
+                    logger.info("Loaded workspace config successfully")
+                }
+            }
+
+            if (changed) {
                 configManager.config.workspacePath = value.absolutePath
+                updateRecentWorkspaces(value)
                 configManager.saveToFile()
-
-                field = value
 
                 logger.info("Set current workspace to ${value.absolutePath}")
 
-                if (::fileWatcher.isInitialized)
-                    fileWatcher.stop()
-
-                fileWatcher = FileWatcher(
-                    arrayListOf(
-                        sourcesAbsolutePath.toFile(),
-                        resourcesAbsolutePath.toFile()
-                    ), null, "Workspace"
-                )
-                fileWatcher.init()
-
+                restartFileWatcher()
                 onWorkspaceChange.run()
-            }
-
-            cachedWorkspConfig = workspaceConfigLoader.loadWorkspaceConfig()
-
-            if (cachedWorkspConfig == null) {
-                cachedWorkspConfig = WorkspaceConfig()
-
-                if (workspaceConfigLoader.workspaceConfigFile.exists())
-                    logger.warn("Recreating workspace config file, old one failed to parse")
-                else
-                    logger.info("Creating workspace config file...")
-
-                workspaceConfigLoader.saveWorkspaceConfig(workspaceConfig)
-            } else {
-                logger.info("Loaded workspace config successfully")
             }
         }
 
@@ -117,21 +150,28 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
      */
     var workspaceConfig: WorkspaceConfig
         set(value) {
-            logger.info("Saving workspace config file of ${workspaceFile.absolutePath}")
-            workspaceConfigLoader.saveWorkspaceConfig(value)
-            cachedWorkspConfig = value
+            synchronized(configLock) {
+                logger.info("Saving workspace config file of ${workspaceFile.absolutePath}")
+                workspaceConfigLoader.saveWorkspaceConfig(value)
+                cachedWorkspConfig = value
+            }
         }
         get() {
-            if (cachedWorkspConfig == null)
-                ::workspaceFile.set(workspaceFile)
-
-            return cachedWorkspConfig!!
+            synchronized(configLock) {
+                if (cachedWorkspConfig == null) {
+                    workspaceConfigLoader.workspaceFile = workspaceFile
+                    cachedWorkspConfig = workspaceConfigLoader.loadWorkspaceConfig() ?: WorkspaceConfig().also {
+                        workspaceConfigLoader.saveWorkspaceConfig(it)
+                    }
+                }
+                return cachedWorkspConfig!!
+            }
         }
 
     /**
      * The relative path to the sources folder specified in the workspace configuration
      */
-    val sourcesRelativePath get() = workspaceConfig.sourcesPath!!
+    val sourcesRelativePath get() = workspaceConfig.sourcesPath ?: "."
 
     /**
      * The absolute path to the sources folder specified in the workspace configuration
@@ -141,7 +181,7 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
     /**
      * The relative path to the resources folder specified in the workspace configuration
      */
-    val resourcesRelativePath get() = workspaceConfig.resourcesPath!!
+    val resourcesRelativePath get() = workspaceConfig.resourcesPath ?: "."
 
     /**
      * The absolute path to the resources folder specified in the workspace configuration
@@ -156,7 +196,7 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
     /**
      * The absolute paths to the excluded paths specified in the workspace configuration
      */
-    val excludedAbsolutePaths
+    val excludedAbsolutePaths: List<Path>
         get() = excludedRelativePaths.map {
             Paths.get(workspaceFile.absolutePath, it).normalize()
         }
@@ -167,26 +207,58 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
     val excludedFileExtensions: ArrayList<String> get() = workspaceConfig.excludedFileExtensions
 
     /**
-     * The source files in the workspace, excluding the excluded paths and file extensions
+     * Absolute paths declared by plugins in `eocvsim_workspace.json` that should be
+     * excluded from Java resource packaging and Java build triggers (unless overlapping `sourcesAbsolutePath`
+     * or `resourcesAbsolutePath` at their root).
+     */
+    val pluginExcludedAbsolutePaths: List<Path>
+        get() {
+            val srcRoot = sourcesAbsolutePath.toAbsolutePath().normalize()
+            val resRoot = resourcesAbsolutePath.toAbsolutePath().normalize()
+            return workspaceConfig.plugins.values
+                .flatMap { it.paths.values }
+                .mapNotNull { rel ->
+                    runCatching {
+                        Paths.get(workspaceFile.absolutePath, rel).toAbsolutePath().normalize()
+                    }.getOrNull()
+                }
+                .filter { pluginPath ->
+                    !srcRoot.startsWith(pluginPath) && !resRoot.startsWith(pluginPath)
+                }
+                .distinct()
+        }
+
+    /**
+     * The source files in the workspace, excluding the excluded paths
      */
     val sourceFiles: List<File>
-        get() = SysUtil.filesUnder(sourcesAbsolutePath.toFile()) { file ->
-            file.name.endsWith(".java") && excludedAbsolutePaths.stream().noneMatch {
-                file.startsWith(it.toFile().absolutePath)
+        get() {
+            val excluded = excludedAbsolutePaths.map { it.toAbsolutePath().normalize() }
+            return SysUtil.filesUnder(sourcesAbsolutePath.toFile()) { file ->
+                val norm = file.toPath().toAbsolutePath().normalize()
+                file.name.endsWith(".java") && excluded.none { norm.startsWith(it) }
             }
         }
 
     /**
-     * The resource files in the workspace, excluding the excluded paths and file extensions
+     * The resource files in the workspace, excluding the excluded paths, file extensions,
+     * and plugin-managed directories.
      */
     val resourceFiles: List<File>
-        get() = SysUtil.filesUnder(resourcesAbsolutePath.toFile()) { file ->
-            file.name.run {
-                !endsWith(".java") && !endsWith(".class") && this != "eocvsim_workspace.json"
-            } && excludedAbsolutePaths.stream().noneMatch {
-                file.startsWith(it.toFile().absolutePath)
-            } && excludedFileExtensions.stream().noneMatch {
-                file.name.endsWith(".$it")
+        get() {
+            val excluded = excludedAbsolutePaths.map { it.toAbsolutePath().normalize() }
+            val pluginExcluded = pluginExcludedAbsolutePaths
+            return SysUtil.filesUnder(resourcesAbsolutePath.toFile()) { file ->
+                val norm = file.toPath().toAbsolutePath().normalize()
+                file.name.run {
+                    !endsWith(".java") && !endsWith(".class") && this != "eocvsim_workspace.json"
+                } && excluded.none {
+                    norm.startsWith(it)
+                } && pluginExcluded.none {
+                    norm.startsWith(it)
+                } && excludedFileExtensions.stream().noneMatch {
+                    file.name.endsWith(".$it")
+                }
             }
         }
 
@@ -196,24 +268,17 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
     val onWorkspaceChange = EventHandler("WorkspaceManager-OnChange")
 
     /**
+     * Event handler delivering debounced batches of changed paths in the active workspace
+     */
+    val onWorkspaceFilesChange = ParamEventHandler<Set<Path>>("WorkspaceManager-OnFilesChange")
+
+    /**
      * File watcher to watch for changes in the workspace
      */
     lateinit var fileWatcher: FileWatcher
         private set
 
-    /**
-     * Initializes the workspace manager
-     * To be called by the EOCVSim instance
-     * Initializes the file watcher and the workspace configuration loader
-     * and sets the workspace file to the initial workspace or the default one
-     */
     override suspend fun init() {
-        onWorkspaceChange {
-            fileWatcher.onChange {
-                pipelineManager.compiledPipelineManager.asyncBuild()
-            }
-        }
-
         val file = params.initialWorkspace ?: File(configManager.config.workspacePath)
 
         workspaceFile = if (file.exists())
@@ -222,28 +287,317 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
             CompiledPipelineManager.DEF_WORKSPACE_FOLDER
     }
 
-
-
     override suspend fun destroy() {
         stopFileWatcher()
     }
 
-    /**
-     * Stops the current file watcher, if initialized
-     */
     fun stopFileWatcher() {
         if (::fileWatcher.isInitialized) {
             fileWatcher.stop()
         }
     }
 
+    private fun restartFileWatcher() {
+        stopFileWatcher()
+
+        val rootPath = workspaceFile.toPath().toAbsolutePath().normalize()
+        val watchedDirs = listOf(
+            rootPath,
+            sourcesAbsolutePath.toAbsolutePath().normalize(),
+            resourcesAbsolutePath.toAbsolutePath().normalize()
+        ).distinct().map { it.toFile() }
+
+        val excludedDirs = buildList {
+            IGNORED_WATCHER_DIR_NAMES.forEach { add(rootPath.resolve(it).normalize()) }
+            addAll(excludedAbsolutePaths.map { it.toAbsolutePath().normalize() })
+        }.distinct()
+
+        val watcher = FileWatcher(
+            watchingDirectories = watchedDirs,
+            watchingFileExtensions = null,
+            name = "Workspace",
+            excludedDirectories = excludedDirs,
+            ignoredFileNames = setOf("eocvsim_workspace.json"),
+            debounceMs = 200L
+        )
+
+        watcher.onPathsChange.attachPayload { paths ->
+            onWorkspaceFilesChange.run(paths)
+
+            if (workspaceConfig.javaCompilationEnabled && hasRelevantJavaOrResourceChange(paths)) {
+                compiledPipelineManager.asyncBuild()
+            }
+        }
+
+        fileWatcher = watcher
+        fileWatcher.init()
+    }
+
+    private fun hasRelevantJavaOrResourceChange(paths: Set<Path>): Boolean {
+        val srcRoot = sourcesAbsolutePath.toAbsolutePath().normalize()
+        val resRoot = resourcesAbsolutePath.toAbsolutePath().normalize()
+        val excluded = excludedAbsolutePaths.map { it.toAbsolutePath().normalize() }
+        val pluginExcluded = pluginExcludedAbsolutePaths
+        val excludedExts = excludedFileExtensions.map { it.trimStart('.').lowercase(Locale.ROOT) }.toSet()
+
+        for (rawPath in paths) {
+            val p = rawPath.toAbsolutePath().normalize()
+            val fileName = p.fileName?.toString() ?: continue
+            if (fileName == "eocvsim_workspace.json") continue
+            if (excluded.any { p.startsWith(it) }) continue
+
+            val isJava = fileName.endsWith(".java")
+            if (isJava && p.startsWith(srcRoot)) {
+                return true
+            }
+
+            if (!isJava && !fileName.endsWith(".class") && p.startsWith(resRoot)) {
+                if (pluginExcluded.any { p.startsWith(it) }) continue
+                val dot = fileName.lastIndexOf('.')
+                val ext = if (dot != -1) fileName.substring(dot + 1).lowercase(Locale.ROOT) else ""
+                if (ext.isNotEmpty() && ext in excludedExts) continue
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fun isDefaultWorkspaceFolder(folder: File): Boolean {
+        val folderPath = runCatching { folder.canonicalFile.toPath().toAbsolutePath().normalize() }
+            .getOrElse { folder.toPath().toAbsolutePath().normalize() }
+        val defPath = runCatching { CompiledPipelineManager.DEF_WORKSPACE_FOLDER.canonicalFile.toPath().toAbsolutePath().normalize() }
+            .getOrElse { CompiledPipelineManager.DEF_WORKSPACE_FOLDER.toPath().toAbsolutePath().normalize() }
+        return folderPath == defPath
+    }
+
+    private fun updateRecentWorkspaces(folder: File) {
+        if (isDefaultWorkspaceFolder(folder)) return
+        val canonical = runCatching { folder.canonicalFile.absolutePath }.getOrElse { folder.absolutePath }
+        val recent = configManager.config.recentWorkspaces
+        recent.removeIf { existing ->
+            val existingNorm = runCatching { File(existing).canonicalFile.absolutePath }.getOrElse { existing }
+            if (IS_WINDOWS) existingNorm.equals(canonical, ignoreCase = true) else existingNorm == canonical
+        }
+        recent.add(0, canonical)
+        while (recent.size > MAX_RECENT_WORKSPACES) {
+            recent.removeAt(recent.size - 1)
+        }
+    }
+
+    fun registerTemplate(template: WorkspaceTemplateDescriptor, ownerId: String? = null) {
+        require(template.id.isNotBlank()) { "Template id must not be blank" }
+        require(template.name.isNotBlank()) { "Template name must not be blank" }
+
+        synchronized(templateEntries) {
+            if (template.id in BUILTIN_TEMPLATE_IDS) {
+                throw IllegalArgumentException("Cannot override built-in template '${template.id}'")
+            }
+            if (templateEntries.any { it.descriptor.id == template.id }) {
+                throw IllegalArgumentException("Template id '${template.id}' is already registered")
+            }
+            templateEntries.add(RegisteredTemplateEntry(template, ownerId))
+        }
+    }
+
+    fun unregisterTemplate(templateId: String) {
+        if (templateId in BUILTIN_TEMPLATE_IDS) return
+        synchronized(templateEntries) {
+            templateEntries.removeIf { it.descriptor.id == templateId && it.ownerId != null }
+        }
+    }
+
+    fun registerProjectAction(action: WorkspaceActionDescriptor) {
+        require(action.id.isNotBlank()) { "Action id must not be blank" }
+        require(action.title.isNotBlank()) { "Action title must not be blank" }
+
+        synchronized(actionEntries) {
+            if (actionEntries.any { it.id == action.id }) {
+                throw IllegalArgumentException("Project action id '${action.id}' is already registered")
+            }
+            actionEntries.add(action)
+        }
+    }
+
+    fun unregisterProjectAction(actionId: String) {
+        synchronized(actionEntries) {
+            actionEntries.removeIf { it.id == actionId }
+        }
+    }
+
+    fun registerCloseGuard(guard: WorkspaceCloseGuard) {
+        if (!closeGuardEntries.contains(guard)) {
+            closeGuardEntries.add(guard)
+        }
+    }
+
+    fun unregisterCloseGuard(guard: WorkspaceCloseGuard) {
+        closeGuardEntries.remove(guard)
+    }
+
     /**
-     * Creates a new workspace with the specified folder
-     * from a template file bundled with the simulator
-     * @param folder the folder to create the workspace in
-     * @param template the workspace template to use
-     * @param workspaceConfig the workspace configuration to use
-     * @return true if the workspace was created successfully, false otherwise
+     * Evaluates all registered [WorkspaceCloseGuard]s while the current project directory
+     * is still active.
+     */
+    fun canCloseCurrentWorkspace(): Boolean {
+        if (closeGuardEntries.isEmpty()) return true
+
+        val fallbackFs = SandboxFileSystem.fromDirectory(
+            workspaceFile.toPath(),
+            "close-guard",
+            readOnlyPaths = setOf("eocvsim_workspace.json")
+        )
+        return try {
+            for (guard in closeGuardEntries) {
+                val allowed = try {
+                    guard.canClose(fallbackFs)
+                } catch (e: Exception) {
+                    logger.error("Uncaught exception in WorkspaceCloseGuard", e)
+                    true
+                }
+                if (!allowed) return false
+            }
+            true
+        } finally {
+            fallbackFs.close()
+        }
+    }
+
+    fun requestSetWorkspace(folder: File): Boolean {
+        if (!canCloseCurrentWorkspace()) return false
+        workspaceFile = folder
+        return true
+    }
+
+    fun setJavaCompilationEnabled(enabled: Boolean) {
+        val current = workspaceConfig
+        if (current.javaCompilationEnabled == enabled) return
+        current.javaCompilationEnabled = enabled
+        workspaceConfig = current
+
+        if (enabled) {
+            compiledPipelineManager.asyncBuild()
+        } else {
+            compiledPipelineManager.handleJavaCompilationDisabled()
+        }
+    }
+
+    fun updatePluginConfig(pluginId: String, mutator: (PluginWorkspaceConfig) -> Unit) {
+        require(pluginId.isNotBlank()) { "Plugin id must not be blank" }
+        synchronized(configLock) {
+            val current = workspaceConfig
+            val pluginConfig = current.plugins.getOrPut(pluginId) { PluginWorkspaceConfig() }
+            mutator(pluginConfig)
+            pluginConfig.validatePaths()
+            workspaceConfig = current
+        }
+    }
+
+    fun addExcludedPath(relativePath: String) {
+        val clean = PluginWorkspaceConfig.validateRelativePath(relativePath)
+        synchronized(configLock) {
+            val current = workspaceConfig
+            if (clean !in current.excludedPaths) {
+                current.excludedPaths.add(clean)
+                workspaceConfig = current
+            }
+        }
+    }
+
+    fun addExcludedFileExtension(extension: String) {
+        val clean = extension.trim().trimStart('.').lowercase(Locale.ROOT)
+        require(clean.isNotEmpty()) { "Excluded file extension must not be blank" }
+        synchronized(configLock) {
+            val current = workspaceConfig
+            if (clean !in current.excludedFileExtensions) {
+                current.excludedFileExtensions.add(clean)
+                workspaceConfig = current
+            }
+        }
+    }
+
+    private fun extractTemplateToFolder(folder: File, templateId: String): Boolean {
+        val entry = templateEntries.find { it.descriptor.id == templateId }
+        if (entry == null) {
+            logger.warn("Unknown workspace template id: '$templateId'")
+            return false
+        }
+
+        if (folder.exists()) {
+            if (!folder.isDirectory) return false
+            val children = folder.listFiles()
+            if (children != null && children.isNotEmpty()) return false
+        } else if (!folder.mkdirs()) {
+            return false
+        }
+
+        val draft = WorkspaceConfigDraft(projectName = folder.name)
+        val targetFs = SandboxFileSystem.fromDirectory(folder.toPath(), "template-$templateId")
+        val extracted = try {
+            entry.descriptor.extractTo(targetFs, draft)
+        } catch (e: Exception) {
+            logger.error("Error extracting template '$templateId' into ${folder.absolutePath}", e)
+            false
+        } finally {
+            targetFs.close()
+        }
+
+        if (!extracted) return false
+
+        return try {
+            draft.validate()
+
+            val loader = WorkspaceConfigLoader(folder)
+            val existingConfig = loader.loadWorkspaceConfig()
+            val finalConfig = existingConfig ?: WorkspaceConfig()
+
+            if (existingConfig == null) {
+                finalConfig.javaCompilationEnabled = draft.javaCompilationEnabled
+                finalConfig.sourcesPath = draft.sourcesPath
+                finalConfig.resourcesPath = draft.resourcesPath
+                finalConfig.excludedPaths.addAll(draft.excludedPaths)
+                finalConfig.excludedFileExtensions.addAll(draft.excludedFileExtensions)
+            } else {
+                if (!draft.javaCompilationEnabled) {
+                    finalConfig.javaCompilationEnabled = false
+                }
+                if (draft.sourcesPath != ".") finalConfig.sourcesPath = draft.sourcesPath
+                if (draft.resourcesPath != ".") finalConfig.resourcesPath = draft.resourcesPath
+                for (ex in draft.excludedPaths) {
+                    if (ex !in finalConfig.excludedPaths) finalConfig.excludedPaths.add(ex)
+                }
+                for (ext in draft.excludedFileExtensions) {
+                    if (ext !in finalConfig.excludedFileExtensions) finalConfig.excludedFileExtensions.add(ext)
+                }
+            }
+
+            val pluginNamespace = entry.ownerId ?: templateId
+            if (draft.pluginPaths.isNotEmpty() || draft.pluginSettings.isNotEmpty()) {
+                val pluginCfg = finalConfig.plugins.getOrPut(pluginNamespace) { PluginWorkspaceConfig() }
+                pluginCfg.paths.putAll(draft.pluginPaths)
+                pluginCfg.settings.putAll(draft.pluginSettings)
+                pluginCfg.validatePaths()
+            }
+
+            loader.saveWorkspaceConfig(finalConfig)
+            true
+        } catch (e: Exception) {
+            logger.error("Failed to persist workspace config for template '$templateId'", e)
+            false
+        }
+    }
+
+    /**
+     * Creates a new workspace in [folder] using the registered template identified by [templateId].
+     */
+    fun createWorkspaceWithTemplate(folder: File, templateId: String): Boolean {
+        if (!extractTemplateToFolder(folder, templateId)) return false
+        workspaceFile = folder
+        return true
+    }
+
+    /**
+     * Legacy overload accepting a [WorkspaceTemplate] directly.
      */
     fun createWorkspaceWithTemplate(folder: File, template: WorkspaceTemplate): Boolean {
         if (!folder.isDirectory) return false
@@ -254,25 +608,34 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
     }
 
     /**
-     * Creates a new workspace with the specified folder
-     * from a template file bundled with the simulator
-     * Runs asynchronously on a coroutine
-     * @param folder the folder to create the workspace in
+     * Creates a new workspace asynchronously using the registered template [templateId].
+     */
+    @JvmOverloads
+    fun createWorkspaceWithTemplateAsync(
+        folder: File,
+        templateId: String,
+        finishCallback: ((Boolean) -> Unit)? = null
+    ) = scope.launch(Dispatchers.IO) {
+        val ok = extractTemplateToFolder(folder, templateId)
+        onMainLoop.once {
+            if (ok) {
+                workspaceFile = folder
+            }
+            finishCallback?.invoke(ok)
+        }
+    }
+
+    /**
+     * Legacy async overload accepting a [WorkspaceTemplate] directly.
      */
     @JvmOverloads
     fun createWorkspaceWithTemplateAsync(
         folder: File,
         template: WorkspaceTemplate,
         finishCallback: (() -> Unit)? = null
-    ) = scope.launch(Dispatchers.IO) {
-        if (!folder.isDirectory) return@launch
-        if (!template.extractToIfEmpty(folder)) return@launch
-
-        onMainLoop.once {
-            workspaceFile = folder
-            if (finishCallback != null) finishCallback()
-
-            compiledPipelineManager.asyncBuild()
+    ) = createWorkspaceWithTemplateAsync(folder, template.id) { ok ->
+        if (ok) {
+            finishCallback?.invoke()
         }
     }
 
@@ -280,7 +643,7 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
      * Saves the current workspace configuration
      */
     fun saveCurrentConfig() {
-        ::workspaceConfig.set(workspaceConfig)
+        workspaceConfig = workspaceConfig
     }
 
     /**
@@ -288,9 +651,10 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
      * @return the reloaded workspace configuration
      */
     fun reloadConfig(): WorkspaceConfig {
-        cachedWorkspConfig = null
-        return workspaceConfig
+        synchronized(configLock) {
+            cachedWorkspConfig = null
+            return workspaceConfig
+        }
     }
 
 }
-

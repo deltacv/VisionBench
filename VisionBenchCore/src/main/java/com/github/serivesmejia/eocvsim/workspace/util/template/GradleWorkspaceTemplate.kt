@@ -6,55 +6,57 @@
 package com.github.serivesmejia.eocvsim.workspace.util.template
 
 import com.github.serivesmejia.eocvsim.BuildInfo
-import com.github.serivesmejia.eocvsim.util.SysUtil
-import org.deltacv.common.util.loggerForThis
 import com.github.serivesmejia.eocvsim.workspace.util.WorkspaceTemplate
-import net.lingala.zip4j.ZipFile
-import java.io.File
+import org.deltacv.common.util.loggerForThis
+import org.deltacv.eocvsim.plugin.api.WorkspaceConfigDraft
+import org.deltacv.eocvsim.sandbox.nio.SandboxFileSystem
 import java.io.IOException
+import java.io.InputStream
 
 object GradleWorkspaceTemplate : WorkspaceTemplate() {
 
     val logger by loggerForThis()
 
-    val templateZipResource = javaClass.getResourceAsStream("/templates/gradle_workspace.zip")
+    override val id: String = "gradle"
+    override val name: String = "Gradle / VS Code Project"
+    override val description: String =
+        "Full Gradle project configured for VS Code or IntelliJ IDEA with Java autocompletion."
 
-    override fun extractTo(folder: File): Boolean {
-        if(!folder.isDirectory) return false
+    private fun openTemplateZipResource(): InputStream? =
+        javaClass.getResourceAsStream("/templates/gradle_workspace.zip")
 
-        val templateZipFile = SysUtil.copyFileIsTemp(
-            templateZipResource, "gradle_workspace.zip", true
-        ).file
+    override fun extractTo(targetFs: SandboxFileSystem, config: WorkspaceConfigDraft): Boolean {
+        val stream = openTemplateZipResource()
+        if (stream == null) {
+            logger.error("Could not find /templates/gradle_workspace.zip resource")
+            return false
+        }
 
         return try {
-            logger.info("Extracting template to ${folder.absolutePath}")
-
-            ZipFile(templateZipFile).extractAll(folder.absolutePath)
-
+            logger.info("Extracting gradle template into project '${config.projectName}'")
+            extractZipStream(stream, targetFs)
+            reformatTemplate(targetFs, config.projectName.ifBlank { "VisionProject" })
             logger.info("Successfully extracted template")
-            reformatTemplate(folder) //format necessary template files in the folder
             true
-        } catch(ex: IOException) {
-            logger.warn("Failed to extract workspace template to ${folder.absolutePath}", ex)
+        } catch (ex: IOException) {
+            logger.warn("Failed to extract gradle workspace template", ex)
             false
         }
     }
 
-    private fun reformatTemplate(folder: File) {
-        val settingsGradleFile = File(folder, File.separator + "settings.gradle")
-        val buildGradleFile = File(folder, File.separator + "build.gradle")
+    private fun reformatTemplate(targetFs: SandboxFileSystem, projectName: String) {
+        if (targetFs.exists("settings.gradle")) {
+            val settingsContent = targetFs.readText("settings.gradle")
+                .replace("\$workspace_name", projectName)
+            targetFs.writeText("settings.gradle", settingsContent)
+        }
 
-        //replace the root project name variable in the file to the root folder name
-        SysUtil.replaceStrInFile(settingsGradleFile, "\$workspace_name", folder.name)
-
-        // replace the versions of the eocvsim dependencies in build.gradle to the current ones
-        // based on the generated build-info JSON loaded by BuildInfo
-        val fileContents = SysUtil.loadFileStr(buildGradleFile)
-            .replace("\$eocvsim_version", BuildInfo.STANDARD_VERSION_STRING)
-            .replace("\$opencv_version", BuildInfo.OPENCV_VERSION)
-
-        SysUtil.saveFileStr(buildGradleFile, fileContents)
+        if (targetFs.exists("build.gradle")) {
+            val buildGradleContents = targetFs.readText("build.gradle")
+                .replace("\$eocvsim_version", BuildInfo.STANDARD_VERSION_STRING)
+                .replace("\$opencv_version", BuildInfo.OPENCV_VERSION)
+            targetFs.writeText("build.gradle", buildGradleContents)
+        }
     }
 
 }
-

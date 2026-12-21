@@ -23,6 +23,7 @@ object EOCVSimFolder : File(appData.absolutePath + separator + ".eocvsim") {
     val couldLock get() = lock != null && lock!!.isLocked
 
     val logsFolder = File(this, "logs")
+    val projectsFolder = File(this, "projects")
 
     val lastLogFile: File? get() {
         var newestLogFile: File? = null
@@ -39,6 +40,7 @@ object EOCVSimFolder : File(appData.absolutePath + separator + ".eocvsim") {
     init {
         mkdir()
         logsFolder.mkdir()
+        projectsFolder.mkdirs()
 
         // delete log files more than 3 days old
         val timeThreshold = (86400000 * 3)

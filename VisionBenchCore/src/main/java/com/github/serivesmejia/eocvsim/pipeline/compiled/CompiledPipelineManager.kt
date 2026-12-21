@@ -12,6 +12,7 @@ import com.github.serivesmejia.eocvsim.util.StrUtil
 import com.github.serivesmejia.eocvsim.util.SysUtil
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import org.deltacv.common.util.loggerForThis
+import com.github.serivesmejia.eocvsim.workspace.config.WorkspaceConfig
 import com.github.serivesmejia.eocvsim.workspace.config.WorkspaceConfigLoader
 import com.github.serivesmejia.eocvsim.workspace.util.template.DefaultWorkspaceTemplate
 import com.qualcomm.robotcore.util.ElapsedTime
@@ -49,9 +50,9 @@ class CompiledPipelineManager : OrchestrableSubsystemBase(), KoinComponent {
                 val config = loader.loadWorkspaceConfig()
 
                 if(config?.eocvSimVersion != BuildInfo.STANDARD_VERSION_STRING) {
-                    logger.info("Replacing old default workspace with latest one (version mismatch)")
-                    SysUtil.deleteFilesUnder(this)
+                    logger.info("Updating default workspace template files for new version without deleting user files")
                     DefaultWorkspaceTemplate.extractTo(this)
+                    loader.saveWorkspaceConfig(config ?: WorkspaceConfig())
                 }
             }
         }
@@ -87,21 +88,52 @@ class CompiledPipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     override suspend fun init() {
         logger.info("Initializing...")
 
-        val currentStamp = computeWorkspaceStamp()
-        if (PIPELINES_OUTPUT_JAR.exists() && WORKSPACE_STAMP_FILE.exists() && WORKSPACE_STAMP_FILE.readText() == currentStamp) {
-            logger.info("Workspace unchanged, loading cached pipelines.jar without recompiling")
-            loadFromPipelinesJar()
-            lastBuildResult = PipelineCompileResult(PipelineCompileStatus.SUCCESS, "Loaded cached pipelines.jar")
-            lastBuildOutputMessage = "Loaded cached pipelines.jar"
-            onBuildEnd.callRightAway = EventHandler.CallRightAway.InPlace
-            onBuildEnd.run()
+        if (!workspaceManager.workspaceConfig.javaCompilationEnabled) {
+            handleJavaCompilationDisabled()
         } else {
-            asyncBuild()
+            val currentStamp = computeWorkspaceStamp()
+            if (PIPELINES_OUTPUT_JAR.exists() && WORKSPACE_STAMP_FILE.exists() && WORKSPACE_STAMP_FILE.readText() == currentStamp) {
+                logger.info("Workspace unchanged, loading cached pipelines.jar without recompiling")
+                loadFromPipelinesJar()
+                lastBuildResult = PipelineCompileResult(PipelineCompileStatus.SUCCESS, "Loaded cached pipelines.jar")
+                lastBuildOutputMessage = "Loaded cached pipelines.jar"
+                onBuildEnd.callRightAway = EventHandler.CallRightAway.InPlace
+                onBuildEnd.run()
+            } else {
+                asyncBuild()
+            }
         }
 
         workspaceManager.onWorkspaceChange {
-            asyncBuild()
+            if (workspaceManager.workspaceConfig.javaCompilationEnabled) {
+                asyncBuild()
+            } else {
+                handleJavaCompilationDisabled()
+            }
         }
+    }
+
+    fun handleJavaCompilationDisabled() {
+        currentPipelineClassLoader = null
+        deleteJarFile()
+
+        pipelineManager.requestRemoveAllPipelinesFrom(
+            PipelineSource.COMPILED_ON_RUNTIME,
+            refreshGuiPipelineList = false,
+            changeToDefaultIfRemoved = false
+        )
+        pipelineManager.onUpdate.once {
+            pipelineManager.onPipelineListRefresh.run()
+            pipelineManager.reloadPipelineByName()
+        }
+
+        lastBuildResult = PipelineCompileResult(
+            PipelineCompileStatus.NO_SOURCE,
+            "Java compilation is disabled for this project"
+        )
+        lastBuildOutputMessage = "Java compilation is disabled for this project"
+        onBuildEnd.callRightAway = EventHandler.CallRightAway.InPlace
+        onBuildEnd.run()
     }
 
     private fun computeWorkspaceStamp(): String {
@@ -119,6 +151,13 @@ class CompiledPipelineManager : OrchestrableSubsystemBase(), KoinComponent {
             PipelineCompileStatus.FAILED, "A build is already running"
         )
 
+        workspaceManager.reloadConfig()
+
+        if (!workspaceManager.workspaceConfig.javaCompilationEnabled) {
+            handleJavaCompilationDisabled()
+            return lastBuildResult!!
+        }
+
         isBuildRunning = true
         onBuildStart.run()
 
@@ -134,8 +173,6 @@ class CompiledPipelineManager : OrchestrableSubsystemBase(), KoinComponent {
 
             return lastBuildResult!!
         }
-
-        workspaceManager.reloadConfig()
 
         val absoluteSourcesPath = workspaceManager.sourcesAbsolutePath.toFile()
         logger.info("Building java files in workspace, at ${absoluteSourcesPath.absolutePath}")
@@ -236,6 +273,12 @@ class CompiledPipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     fun asyncBuild(
         endCallback: (PipelineCompileResult) -> Unit = {}
     ) = scope.launch(Dispatchers.IO) {
+        if (!workspaceManager.workspaceConfig.javaCompilationEnabled) {
+            handleJavaCompilationDisabled()
+            endCallback(lastBuildResult!!)
+            return@launch
+        }
+
         if(PipelineCompiler.IS_USABLE) {
             endCallback(build())
         } else {
@@ -274,4 +317,3 @@ class CompiledPipelineManager : OrchestrableSubsystemBase(), KoinComponent {
 }
 
 private fun File.mkdirLazy() = apply { mkdir() }
-

@@ -14,6 +14,7 @@ import org.deltacv.eocvsim.plugin.api.PipelineManagerApi.PipelineSource
 import org.deltacv.visionbench.pipeline.VisionBenchPipeline
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.openftc.easyopencv.OpenCvPipelineWrapper
+import java.util.concurrent.CopyOnWriteArrayList
 
 private class EOCVSimPipelineInstantiatorApiDelegate(val instantiator: PipelineInstantiatorApi) : PipelineInstantiator {
     override val isUsable get() = !instantiator.isDisabled
@@ -31,6 +32,10 @@ private class EOCVSimPipelineInstantiatorApiDelegate(val instantiator: PipelineI
 }
 
 class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: PipelineManager) : PipelineManagerApi(owner) {
+
+    private val ownedPipelines = CopyOnWriteArrayList<Pair<Class<*>, com.github.serivesmejia.eocvsim.pipeline.PipelineSource>>()
+    private val ownedInstantiators = CopyOnWriteArrayList<Pair<Class<*>, PipelineInstantiator>>()
+    private val ownedActionClasses = CopyOnWriteArrayList<Class<*>>()
 
     override val onPipelineListRefreshHook by apiField { EventHandlerHookApiImpl(owner, internalPipelineManager.onPipelineListRefresh) }
 
@@ -79,11 +84,17 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
         source: PipelineSource,
         hidden: Boolean
     ): Int? = apiImpl {
-        internalPipelineManager.addPipelineClass(pipeline, source.mapToInternal(), hidden)
+        val internalSource = source.mapToInternal()
+        val index = internalPipelineManager.addPipelineClass(pipeline, internalSource, hidden)
+        if (index != null) {
+            ownedPipelines.add(pipeline to internalSource)
+        }
+        index
     }
 
     override fun removePipelineAt(pipelineIndex: Int) = apiImpl {
-        internalPipelineManager.pipelines.removeAt(pipelineIndex)
+        val removed = internalPipelineManager.pipelines.removeAt(pipelineIndex)
+        ownedPipelines.remove(removed.clazz to removed.source)
         Unit
     }
 
@@ -91,16 +102,24 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
         pipelineClass: PipelineClass,
         source: PipelineSource
     ) = apiImpl {
+        val internalSource = source.mapToInternal()
         for(i in internalPipelineManager.pipelines.indices.reversed()) {
             val p = internalPipelineManager.pipelines[i]
-            if(p.clazz == pipelineClass && p.source == source.mapToInternal()) {
+            if(p.clazz == pipelineClass && p.source == internalSource) {
                 internalPipelineManager.pipelines.removeAt(i)
             }
         }
+        ownedPipelines.remove(pipelineClass to internalSource)
+        Unit
     }
 
     override fun removeAllPipelinesFrom(source: PipelineSource) = apiImpl {
-        internalPipelineManager.pipelines.removeIf { it.source == source.mapToInternal() }
+        val internalSource = source.mapToInternal()
+        internalPipelineManager.pipelines.removeIf {
+            val matches = it.source == internalSource && ownedPipelines.contains(it.clazz to it.source)
+            if (matches) ownedPipelines.remove(it.clazz to it.source)
+            matches
+        }
         Unit
     }
 
@@ -141,7 +160,26 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
     }
 
     override fun addPipelineInstantiator(instantiatorFor: Class<*>, instantiator: PipelineInstantiatorApi) = apiImpl(instantiator) {
-        internalPipelineManager.addInstantiator(instantiatorFor, EOCVSimPipelineInstantiatorApiDelegate(instantiator))
+        val delegate = EOCVSimPipelineInstantiatorApiDelegate(instantiator)
+        internalPipelineManager.addInstantiator(instantiatorFor, delegate)
+        ownedInstantiators.add(instantiatorFor to delegate)
+        Unit
+    }
+
+    override fun setPipelineAction(
+        pipelineClass: Class<*>,
+        action: PipelineActionDescriptor?
+    ) = apiImpl {
+        if (action == null) {
+            ownedActionClasses.remove(pipelineClass)
+        } else if (!ownedActionClasses.contains(pipelineClass)) {
+            ownedActionClasses.add(pipelineClass)
+        }
+        internalPipelineManager.setPipelineAction(pipelineClass, action)
+    }
+
+    override fun getPipelineAction(pipelineClass: Class<*>): PipelineActionDescriptor? = apiImpl {
+        internalPipelineManager.getPipelineAction(pipelineClass)
     }
 
     override fun pollStatistics() = apiImpl {
@@ -155,17 +193,47 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
         )
     }
 
-    override fun disableApi() {}
+    override fun disableApi() {
+        var removedAnyPipeline = false
+        for ((clazz, source) in ownedPipelines) {
+            val removed = internalPipelineManager.pipelines.removeIf {
+                it.clazz == clazz && it.source == source
+            }
+            if (removed) {
+                removedAnyPipeline = true
+                if (internalPipelineManager.currentPipelineData?.let { it.clazz == clazz && it.source == source } == true) {
+                    internalPipelineManager.requestChangePipeline(0)
+                }
+            }
+        }
+        ownedPipelines.clear()
+
+        for ((clazz, delegate) in ownedInstantiators) {
+            internalPipelineManager.removeInstantiator(clazz, delegate)
+        }
+        ownedInstantiators.clear()
+
+        for (clazz in ownedActionClasses) {
+            internalPipelineManager.removePipelineAction(clazz)
+        }
+        ownedActionClasses.clear()
+
+        if (removedAnyPipeline) {
+            internalPipelineManager.onPipelineListRefresh.run()
+        }
+    }
 }
 
 private fun PipelineSource.mapToInternal() = when(this) {
     PipelineSource.CLASSPATH -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.CLASSPATH
-    PipelineSource.RUNTIME -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.COMPILED_ON_RUNTIME
-    PipelineSource.ANONYMOUS -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.COMPILED_ON_RUNTIME
+    PipelineSource.RUNTIME -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.PLUGIN
+    PipelineSource.PLUGIN -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.PLUGIN
+    PipelineSource.ANONYMOUS -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.ANONYMOUS
 }
 private fun com.github.serivesmejia.eocvsim.pipeline.PipelineSource.mapToApi() = when(this) {
     com.github.serivesmejia.eocvsim.pipeline.PipelineSource.CLASSPATH -> PipelineSource.CLASSPATH
     com.github.serivesmejia.eocvsim.pipeline.PipelineSource.COMPILED_ON_RUNTIME -> PipelineSource.RUNTIME
+    com.github.serivesmejia.eocvsim.pipeline.PipelineSource.PLUGIN -> PipelineSource.PLUGIN
     com.github.serivesmejia.eocvsim.pipeline.PipelineSource.ANONYMOUS -> PipelineSource.ANONYMOUS
 }
 

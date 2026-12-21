@@ -5,38 +5,41 @@
 
 package com.github.serivesmejia.eocvsim.workspace.util.template
 
-import com.github.serivesmejia.eocvsim.util.SysUtil
-import org.deltacv.common.util.loggerForThis
 import com.github.serivesmejia.eocvsim.workspace.util.WorkspaceTemplate
-import net.lingala.zip4j.ZipFile
-import java.io.File
+import org.deltacv.common.util.loggerForThis
+import org.deltacv.eocvsim.plugin.api.WorkspaceConfigDraft
+import org.deltacv.eocvsim.sandbox.nio.SandboxFileSystem
 import java.io.IOException
+import java.io.InputStream
 
 object DefaultWorkspaceTemplate : WorkspaceTemplate() {
 
     val logger by loggerForThis()
 
-    val templateZipResource = javaClass.getResourceAsStream("/templates/default_workspace.zip")
+    override val id: String = "default"
+    override val name: String = "Default Java Project"
+    override val description: String =
+        "Lightweight folder with OpenCV Java pipeline templates and instant live ECJ compilation."
 
-    override fun extractTo(folder: File): Boolean {
-        if(!folder.isDirectory) return false
+    private fun openTemplateZipResource(): InputStream? =
+        javaClass.getResourceAsStream("/templates/default_workspace.zip")
 
-        val templateZipFile = SysUtil.copyFileIsTemp(
-            templateZipResource, "default_workspace.zip", true
-        ).file
+    override fun extractTo(targetFs: SandboxFileSystem, config: WorkspaceConfigDraft): Boolean {
+        val stream = openTemplateZipResource()
+        if (stream == null) {
+            logger.error("Could not find /templates/default_workspace.zip resource")
+            return false
+        }
 
         return try {
-            logger.info("Extracting template to ${folder.absolutePath}")
-
-            ZipFile(templateZipFile).extractAll(folder.absolutePath)
-
+            logger.info("Extracting default template into project '${config.projectName}'")
+            extractZipStream(stream, targetFs)
             logger.info("Successfully extracted template")
             true
-        } catch(ex: IOException) {
-            logger.warn("Failed to extract workspace template to ${folder.absolutePath}", ex)
+        } catch (ex: IOException) {
+            logger.warn("Failed to extract default workspace template", ex)
             false
         }
     }
 
 }
-

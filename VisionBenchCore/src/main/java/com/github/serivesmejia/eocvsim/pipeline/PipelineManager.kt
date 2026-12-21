@@ -30,10 +30,12 @@ import com.github.serivesmejia.eocvsim.util.fps.FpsCounter
 import org.deltacv.common.image.MatPoster
 import org.deltacv.common.pipeline.PipelineStatisticsCalculator
 import org.deltacv.common.util.loggerForThis
+import org.deltacv.eocvsim.plugin.api.PipelineManagerApi
 import org.deltacv.eocvsim.virtualreflect.VirtualField
 import org.deltacv.eocvsim.virtualreflect.VirtualReflection
 import org.deltacv.eocvsim.virtualreflect.jvm.JvmVirtualReflection
 import kotlinx.coroutines.*
+import java.util.concurrent.ConcurrentHashMap
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.robotcore.internal.opmode.EOCVSimTelemetryImpl
 import org.firstinspires.ftc.vision.VisionProcessor
@@ -183,6 +185,7 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
 
     private val pipelineHandlers = mutableListOf<PipelineHandler>()
     private val pipelineInstantiators = mutableMapOf<Class<*>, PipelineInstantiator>()
+    private val pipelineActions = ConcurrentHashMap<Class<*>, PipelineManagerApi.PipelineActionDescriptor>()
 
     //counting and tracking exceptions for logging and reporting purposes
     val pipelineExceptionTracker = PipelineExceptionTracker(this)
@@ -531,6 +534,28 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     fun addInstantiator(instantiatorFor: Class<*>, instantiator: PipelineInstantiator) {
         logger.info("Added pipeline instantiator for ${instantiatorFor.name}/${instantiatorFor.classLoader} (${instantiator.javaClass.simpleName})")
         pipelineInstantiators[instantiatorFor] = instantiator
+    }
+
+    fun removeInstantiator(instantiatorFor: Class<*>, instantiator: PipelineInstantiator) {
+        pipelineInstantiators.remove(instantiatorFor, instantiator)
+    }
+
+    fun setPipelineAction(
+        pipelineClass: Class<*>,
+        action: PipelineManagerApi.PipelineActionDescriptor?
+    ) {
+        if (action == null) {
+            pipelineActions.remove(pipelineClass)
+        } else {
+            pipelineActions[pipelineClass] = action
+        }
+    }
+
+    fun getPipelineAction(pipelineClass: Class<*>): PipelineManagerApi.PipelineActionDescriptor? =
+        pipelineActions[pipelineClass]
+
+    fun removePipelineAction(pipelineClass: Class<*>) {
+        pipelineActions.remove(pipelineClass)
     }
 
     fun getInstantiatorFor(clazz: Class<*>): PipelineInstantiator? {
@@ -891,5 +916,5 @@ enum class PipelineFps(val fps: Int, val coolName: String) {
 
 data class PipelineData(val source: PipelineSource, val clazz: Class<*>, val hidden: Boolean)
 
-enum class PipelineSource { CLASSPATH, COMPILED_ON_RUNTIME, ANONYMOUS }
+enum class PipelineSource { CLASSPATH, COMPILED_ON_RUNTIME, ANONYMOUS, PLUGIN }
 

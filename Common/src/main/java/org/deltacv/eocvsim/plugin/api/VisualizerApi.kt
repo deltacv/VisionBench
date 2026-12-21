@@ -73,6 +73,11 @@ abstract class VisualizerTopMenuBarApi(owner: EOCVSimPlugin) : Api(owner) {
     abstract val workspaceMenuApi: JMenuApi
 
     /**
+     * Alias for [workspaceMenuApi] pointing to the unified "Project" menu.
+     */
+    open val projectMenuApi: JMenuApi get() = workspaceMenuApi
+
+    /**
      * The "Help" menu.
      */
     abstract val helpMenuApi: JMenuApi

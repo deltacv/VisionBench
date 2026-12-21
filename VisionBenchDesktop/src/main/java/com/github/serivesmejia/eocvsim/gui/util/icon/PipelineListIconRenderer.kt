@@ -6,13 +6,12 @@
 package com.github.serivesmejia.eocvsim.gui.util.icon
 
 import com.github.serivesmejia.eocvsim.gui.EOCVSimIconLibrary
-import com.github.serivesmejia.eocvsim.gui.Icons
-import com.github.serivesmejia.eocvsim.input.InputSourceManager
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.pipeline.PipelineSource
-
-import javax.swing.*
-import java.awt.*
+import java.awt.Component
+import javax.swing.DefaultListCellRenderer
+import javax.swing.JLabel
+import javax.swing.JList
 
 class PipelineListIconRenderer(
     private val pipelineManager: PipelineManager,
@@ -33,17 +32,23 @@ class PipelineListIconRenderer(
             list, value, index, isSelected, cellHasFocus
         ) as JLabel
 
-        try {
-            val source = pipelineManager.pipelines[indexMapProvider()[index]!!].source
+        label.toolTipText = null
 
-            label.icon = when (source) {
-                PipelineSource.COMPILED_ON_RUNTIME -> gearsIcon
-                else -> hammerIcon
+        try {
+            val managerIdx = indexMapProvider()[index]
+            if (managerIdx != null && managerIdx in pipelineManager.pipelines.indices) {
+                val data = pipelineManager.pipelines[managerIdx]
+                val action = pipelineManager.getPipelineAction(data.clazz)
+
+                label.toolTipText = action?.tooltip
+                label.icon = action?.icon ?: when (data.source) {
+                    PipelineSource.COMPILED_ON_RUNTIME, PipelineSource.PLUGIN -> gearsIcon
+                    else -> hammerIcon
+                }
             }
-        } catch(ignored: Exception) { }
+        } catch (_: Exception) { }
 
         return label
     }
 
 }
-
