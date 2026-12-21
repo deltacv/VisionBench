@@ -79,7 +79,11 @@ allprojects {
     wpilibRepositories.use2027Repos()
     wpilibRepositories.addAllReleaseRepositories(project)
 
-    if (env == 'dev') {
+    def publishVersionOverride = findProperty('publishVersion')?.toString()
+    if (publishVersionOverride) {
+        version = publishVersionOverride
+        println("Final version of ${project} is $version")
+    } else if (env == 'dev') {
         String date = DateTimeFormatter.ofPattern("yyMMdd-HHmm").format(LocalDateTime.now())
         String hash = findProperty('hash')
 

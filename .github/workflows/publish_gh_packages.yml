@@ -1,0 +1,47 @@
+name: Publish Staging to GitHub Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version override (e.g. 2027.0.0-dev-1). Leave empty to use 2027.0.0-dev-<sha>."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '25'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Publish Common, Vision, and VisionBenchCore to GitHub Packages
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHORT_SHA: ${{ github.sha }}
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            VERSION_ARGS="-PpublishVersion=${{ inputs.version }}"
+          else
+            VERSION_ARGS="-Penv=dev -Phash=${SHORT_SHA:0:7}"
+          fi
+
+          ./gradlew $VERSION_ARGS \
+            :Common:publishAllPublicationsToGitHubPackagesRepository \
+            :Vision:publishAllPublicationsToGitHubPackagesRepository \
+            :VisionBenchCore:publishAllPublicationsToGitHubPackagesRepository \
+            --no-daemon

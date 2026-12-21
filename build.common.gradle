@@ -10,5 +10,22 @@ tasks.withType(Sign).configureEach {
             project.findProperty("RELEASE_SIGNING_ENABLED")?.toBoolean() ?: false
 
     enabled = releaseSigningEnabled &&
-            !gradle.startParameter.taskNames.any { it.contains("publishToMavenLocal") }
+            !gradle.startParameter.taskNames.any {
+                it.contains("publishToMavenLocal") || it.contains("GitHubPackages")
+            }
+}
+
+plugins.withId("maven-publish") {
+    publishing {
+        repositories {
+            maven {
+                name = "GitHubPackages"
+                url = uri("https://maven.pkg.github.com/deltacv/VisionBench")
+                credentials {
+                    username = project.findProperty("gpr.user")?.toString() ?: System.getenv("GITHUB_ACTOR")
+                    password = project.findProperty("gpr.key")?.toString() ?: System.getenv("GITHUB_TOKEN")
+                }
+            }
+        }
+    }
 }
