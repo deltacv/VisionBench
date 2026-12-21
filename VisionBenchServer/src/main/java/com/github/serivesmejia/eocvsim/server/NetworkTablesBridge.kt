@@ -10,14 +10,24 @@ import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import org.deltacv.common.pipeline.PipelineStatisticsCalculator
 import org.deltacv.common.util.loggerForThis
+import org.deltacv.visionbench.pipeline.FrameContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
+import org.wpilib.networktables.BooleanArrayPublisher
 import org.wpilib.networktables.BooleanPublisher
+import org.wpilib.networktables.DoubleArrayPublisher
 import org.wpilib.networktables.DoublePublisher
+import org.wpilib.networktables.IntegerArrayPublisher
+import org.wpilib.networktables.IntegerPublisher
 import org.wpilib.networktables.NetworkTableInstance
+import org.wpilib.networktables.Publisher
+import org.wpilib.networktables.RawPublisher
+import org.wpilib.networktables.StringArrayPublisher
 import org.wpilib.networktables.StringPublisher
 import org.wpilib.networktables.StringSubscriber
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.reflect.KClass
 
 /**
  * Publishes pipeline metrics and active state to WPILib NetworkTables 4 (`ntcore`)
@@ -36,6 +46,14 @@ class NetworkTablesBridge(
 
     private val ntInstance = NetworkTableInstance.getDefault()
     private val table = ntInstance.getTable("VisionBench")
+    private val exportsTable = table.getSubTable("exports")
+
+    private class CachedPublisher(
+        val type: KClass<out FrameContext.ExportedValue>,
+        val publisher: Publisher
+    )
+
+    private val exportPublishers = ConcurrentHashMap<String, CachedPublisher>()
 
     private val fpsPub: DoublePublisher = table.getDoubleTopic("fps").publish()
     private val pipelineMsPub: DoublePublisher = table.getDoubleTopic("pipelineMs").publish()
@@ -65,6 +83,12 @@ class NetworkTablesBridge(
             }
         }
 
+        pipelineManager.onFrameExport.attachPayload { exports ->
+            for ((key, value) in exports) {
+                publishExport(key, value)
+            }
+        }
+
         pipelineManager.onUpdate {
             fpsPub.set(stats.avgFps.toDouble())
             pipelineMsPub.set(stats.avgPipelineTime.toDouble())
@@ -88,7 +112,44 @@ class NetworkTablesBridge(
         }
     }
 
+    private fun publishExport(key: String, exported: FrameContext.ExportedValue) {
+        val existing = exportPublishers[key]
+        if (existing != null && existing.type != exported::class) {
+            existing.publisher.close()
+            exportPublishers.remove(key, existing)
+        }
+
+        val entry = exportPublishers.computeIfAbsent(key) {
+            val pub: Publisher = when (exported) {
+                is FrameContext.ExportedValue.BooleanVal -> exportsTable.getBooleanTopic(key).publish()
+                is FrameContext.ExportedValue.IntVal -> exportsTable.getIntegerTopic(key).publish()
+                is FrameContext.ExportedValue.DoubleVal -> exportsTable.getDoubleTopic(key).publish()
+                is FrameContext.ExportedValue.StringVal -> exportsTable.getStringTopic(key).publish()
+                is FrameContext.ExportedValue.BooleanArrayVal -> exportsTable.getBooleanArrayTopic(key).publish()
+                is FrameContext.ExportedValue.IntArrayVal -> exportsTable.getIntegerArrayTopic(key).publish()
+                is FrameContext.ExportedValue.DoubleArrayVal -> exportsTable.getDoubleArrayTopic(key).publish()
+                is FrameContext.ExportedValue.StringArrayVal -> exportsTable.getStringArrayTopic(key).publish()
+                is FrameContext.ExportedValue.RawVal -> exportsTable.getRawTopic(key).publish("raw")
+            }
+            CachedPublisher(exported::class, pub)
+        }
+
+        when (exported) {
+            is FrameContext.ExportedValue.BooleanVal -> (entry.publisher as BooleanPublisher).set(exported.value)
+            is FrameContext.ExportedValue.IntVal -> (entry.publisher as IntegerPublisher).set(exported.value)
+            is FrameContext.ExportedValue.DoubleVal -> (entry.publisher as DoublePublisher).set(exported.value)
+            is FrameContext.ExportedValue.StringVal -> (entry.publisher as StringPublisher).set(exported.value)
+            is FrameContext.ExportedValue.BooleanArrayVal -> (entry.publisher as BooleanArrayPublisher).set(exported.value)
+            is FrameContext.ExportedValue.IntArrayVal -> (entry.publisher as IntegerArrayPublisher).set(exported.value)
+            is FrameContext.ExportedValue.DoubleArrayVal -> (entry.publisher as DoubleArrayPublisher).set(exported.value)
+            is FrameContext.ExportedValue.StringArrayVal -> (entry.publisher as StringArrayPublisher).set(exported.value)
+            is FrameContext.ExportedValue.RawVal -> (entry.publisher as RawPublisher).set(exported.value)
+        }
+    }
+
     override fun close() {
+        exportPublishers.values.forEach { it.publisher.close() }
+        exportPublishers.clear()
         fpsPub.close()
         pipelineMsPub.close()
         overheadMsPub.close()

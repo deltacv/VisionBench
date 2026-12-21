@@ -22,6 +22,7 @@ import com.github.serivesmejia.eocvsim.util.ReflectUtil
 import com.github.serivesmejia.eocvsim.util.StrUtil
 import com.github.serivesmejia.eocvsim.util.SysUtil
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
+import com.github.serivesmejia.eocvsim.util.event.ParamEventHandler
 import com.github.serivesmejia.eocvsim.util.orchestration.initDependency
 import com.github.serivesmejia.eocvsim.util.orchestration.runDependency
 import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
@@ -101,6 +102,7 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
 
     val onPipelineOutputRequested = EventHandler("OnPipelineOutputRequested")
     val onPipelineIndexSelected = EventHandler("OnPipelineIndexSelected")
+    val onFrameExport = ParamEventHandler<Map<String, FrameContext.ExportedValue>>("OnFrameExport")
 
     val logger by loggerForThis()
 
@@ -378,6 +380,13 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
                     val pipelineResult = currentPipeline?.processInternal(inputMat, frameCtx)
 
                     pipelineStatisticsCalculator.afterProcessFrame()
+
+                    if (isActive) {
+                        val exported = frameCtx.exportedValues
+                        if (!exported.isNullOrEmpty()) {
+                            onFrameExport.run(exported)
+                        }
+                    }
 
                     pipelineResult?.let { outputMat ->
                         if (isActive) {

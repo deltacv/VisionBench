@@ -68,7 +68,7 @@ shadowJar {
 
     from(sourceSets.main.output)
     from(sourceSets.bootstrap.output)
-    from(project(':VisionBenchCore').sourceSets.natives.output)
+    from(project(':VisionBenchCore').sourceSets.natives.resources)
     from(sourceSets.embeddedPlugins.output)
 
     manifest {
@@ -101,7 +101,7 @@ tasks.register('pack', PackageTask) {
 
 dependencies {
     api project(':VisionBenchCore')
-    runtimeOnly project(':VisionBenchCore').sourceSets.natives.output
+    runtimeOnly project(':VisionBenchCore').sourceSets.natives.resources
 
     implementation "com.formdev:flatlaf:$flatlaf_version"
     implementation "com.formdev:flatlaf-intellij-themes:$flatlaf_version"

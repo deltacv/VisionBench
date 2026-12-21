@@ -19,6 +19,7 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotBeBlank
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.deltacv.visionbench.pipeline.FrameContext
+import org.deltacv.visionbench.pipeline.VisionBenchPipeline
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.robotcore.internal.opmode.EOCVSimTelemetryImpl
 import org.opencv.core.CvType
@@ -141,6 +142,43 @@ class PipelineTests : StringSpec({
             } finally {
                 tempDir.deleteRecursively()
             }
+        }
+    }
+
+    "FrameContext lazily stores typed exports and VisionBenchPipeline can export per-frame values" {
+        LibraryLoader.loadLibraries()
+
+        val emptyCtx = FrameContext(0L)
+        emptyCtx.exportedValues shouldBe null
+
+        val pipeline = object : VisionBenchPipeline() {
+            override fun process(input: Mat, ctx: FrameContext): Mat {
+                ctx.exportDouble("targetX", 12.5)
+                ctx.exportFloat("confidence", 0.75f)
+                ctx.exportInt("count", 3)
+                ctx.exportBoolean("detected", true)
+                ctx.exportString("label", "apriltag")
+                ctx.exportDoubleArray("pose", doubleArrayOf(1.0, 2.0))
+                ctx.exportIntArray("ids", intArrayOf(4, 7))
+                ctx.exportBoolean("detected", false)
+                return input
+            }
+        }
+
+        val frame = Mat(32, 32, CvType.CV_8UC3)
+        val ctx = FrameContext(System.nanoTime())
+        try {
+            pipeline.processInternal(frame, ctx)
+            val exports = ctx.exportedValues!!
+            exports["targetX"] shouldBe FrameContext.ExportedValue.DoubleVal(12.5)
+            exports["confidence"] shouldBe FrameContext.ExportedValue.DoubleVal(0.75)
+            exports["count"] shouldBe FrameContext.ExportedValue.IntVal(3L)
+            exports["detected"] shouldBe FrameContext.ExportedValue.BooleanVal(false)
+            exports["label"] shouldBe FrameContext.ExportedValue.StringVal("apriltag")
+            (exports["pose"] as FrameContext.ExportedValue.DoubleArrayVal).value.contentEquals(doubleArrayOf(1.0, 2.0)) shouldBe true
+            (exports["ids"] as FrameContext.ExportedValue.IntArrayVal).value.contentEquals(longArrayOf(4L, 7L)) shouldBe true
+        } finally {
+            frame.release()
         }
     }
 })
