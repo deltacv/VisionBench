@@ -162,12 +162,14 @@ class TopMenuBar : JMenuBar(), KoinComponent {
 
         mWorkspMenu.addSeparator()
 
+        val javaBuildMenu = JMenu("Java & Build")
+
         workspCompile.addActionListener {
             if (workspaceManager.workspaceConfig.javaCompilationEnabled) {
                 pipelineManager.compiledPipelineManager.asyncBuild()
             }
         }
-        mWorkspMenu.add(workspCompile)
+        javaBuildMenu.add(workspCompile)
 
         workspJavaCompileToggle.addActionListener {
             val enabled = workspJavaCompileToggle.isSelected
@@ -176,20 +178,24 @@ class TopMenuBar : JMenuBar(), KoinComponent {
                 visualizer.syncJavaCompileButtonsEnabled()
             }
         }
-        mWorkspMenu.add(workspJavaCompileToggle)
+        javaBuildMenu.add(workspJavaCompileToggle)
 
-        val workspBuildOutput = JMenuItem("Output")
+        val workspBuildOutput = JMenuItem("Build Output")
         workspBuildOutput.addActionListener {
             if (!Output.isAlreadyOpened)
                 dialogFactory.createOutput(true)
         }
-        mWorkspMenu.add(workspBuildOutput)
+        javaBuildMenu.add(workspBuildOutput)
+
+        javaBuildMenu.addSeparator()
 
         val workspVSCodeOpen = JMenuItem("Open in VS Code")
         workspVSCodeOpen.addActionListener {
             VSCodeLauncher.asyncLaunch(workspaceManager.workspaceFile, scope)
         }
-        mWorkspMenu.add(workspVSCodeOpen)
+        javaBuildMenu.add(workspVSCodeOpen)
+
+        mWorkspMenu.add(javaBuildMenu)
 
         mWorkspMenu.addMenuListener(object : MenuListener {
             override fun menuSelected(e: MenuEvent?) {
@@ -309,19 +315,13 @@ class TopMenuBar : JMenuBar(), KoinComponent {
         }
         dynamicActionComponents.clear()
 
-        val actions = workspaceManager.registeredActions
-        if (actions.isNotEmpty()) {
+        val pluginItems = buildGroupedPluginMenuItems(workspaceManager) { getOrCreateActionFs() }
+        if (pluginItems.isNotEmpty()) {
             val sep = JPopupMenu.Separator()
             mWorkspMenu.popupMenu.add(sep)
             dynamicActionComponents.add(sep)
 
-            for (action in actions) {
-                val item = JMenuItem(action.title, action.icon)
-                item.isEnabled = runCatching { action.isEnabled() }.getOrDefault(false)
-                item.addActionListener {
-                    val fs = getOrCreateActionFs()
-                    action.onAction(fs)
-                }
+            for (item in pluginItems) {
                 mWorkspMenu.add(item)
                 dynamicActionComponents.add(item)
             }

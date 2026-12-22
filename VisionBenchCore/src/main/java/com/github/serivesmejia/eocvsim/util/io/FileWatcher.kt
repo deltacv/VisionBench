@@ -14,6 +14,7 @@ import java.nio.file.*
 import java.nio.file.StandardWatchEventKinds.*
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -88,6 +89,11 @@ class FileWatcher @JvmOverloads constructor(
     }
 
     /**
+     * Wait until initial directory registration has completed.
+     */
+    fun awaitReady(timeoutMs: Long = 5000L): Boolean = runner.awaitReady(timeoutMs)
+
+    /**
      * Stop the file watcher
      */
     fun stop() {
@@ -116,6 +122,7 @@ class FileWatcher @JvmOverloads constructor(
         }
 
         private val running = AtomicBoolean(true)
+        private val readyLatch = CountDownLatch(1)
         private val watchService = FileSystems.getDefault().newWatchService()
 
         private val extensionSet = watchingFileExtensions
@@ -138,12 +145,18 @@ class FileWatcher @JvmOverloads constructor(
         private val pendingPaths = LinkedHashSet<Path>()
         private var scheduledFlush: ScheduledFuture<*>? = null
 
+        fun awaitReady(timeoutMs: Long): Boolean = readyLatch.await(timeoutMs, TimeUnit.MILLISECONDS)
+
         override fun run() {
             val dirList = roots.joinToString("\n") { it.toString() }
             logger.info("Starting to watch directories in:\n$dirList")
 
             try {
-                roots.forEach { registerRecursively(it) }
+                try {
+                    roots.forEach { registerRecursively(it) }
+                } finally {
+                    readyLatch.countDown()
+                }
 
                 while (running.get()) {
                     val key = try {

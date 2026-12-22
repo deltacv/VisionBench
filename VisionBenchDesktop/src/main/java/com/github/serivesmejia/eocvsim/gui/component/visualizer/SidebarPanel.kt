@@ -5,7 +5,6 @@
 
 package com.github.serivesmejia.eocvsim.gui.component.visualizer
 
-
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import org.deltacv.common.util.loggerForThis
 import java.awt.Font

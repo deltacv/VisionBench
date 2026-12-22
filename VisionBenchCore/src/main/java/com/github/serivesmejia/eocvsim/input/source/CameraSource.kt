@@ -182,7 +182,14 @@ class CameraSource : InputSource, KoinComponent {
         captureThread = Thread({
             while (!stopCapture && initialized) {
                 val sink = cvSink ?: break
-                val ts = sink.grabFrame(grabFrame, configManager.config.webcamNewFrameTimeoutSec)
+                val ts = try {
+                    sink.grabFrame(grabFrame, configManager.config.webcamNewFrameTimeoutSec)
+                } catch (e: Exception) {
+                    if (stopCapture || !initialized) break
+                    logger.warn("Error grabbing camera frame", e)
+                    continue
+                }
+                if (stopCapture || !initialized) break
                 if (ts != 0L && !grabFrame.empty() && !isPaused) {
                     synchronized(frameLock) {
                         val tmp = frontFrame
@@ -232,12 +239,20 @@ class CameraSource : InputSource, KoinComponent {
 
     private fun teardown() {
         stopCapture = true
-        captureThread?.interrupt()
+        val thread = captureThread
+        captureThread = null
+        thread?.interrupt()
         cvSink?.close()
         cvSink = null
         camera?.close()
         camera = null
-        captureThread = null
+        if (thread != null && thread !== Thread.currentThread()) {
+            try {
+                thread.join(500)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
         currentWebcamIndex = -1
     }
 

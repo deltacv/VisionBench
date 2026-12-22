@@ -16,12 +16,17 @@ import com.qualcomm.robotcore.util.Range
 import org.deltacv.eocvsim.plugin.api.PipelineManagerApi
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import java.awt.BorderLayout
+import java.awt.Dimension
+import java.awt.Font
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
+import java.awt.Insets
 import java.awt.Point
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.DefaultListModel
+import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JList
 import javax.swing.JMenuItem
@@ -56,6 +61,19 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
 
     val buttonsPanel = PipelineSelectorButtonsPanel()
 
+    private val headerPanel = JPanel(BorderLayout(6, 0)).apply {
+        preferredSize = Dimension(0, 26)
+        minimumSize = Dimension(0, 26)
+    }
+    val pipelineActionBtt = JButton().apply {
+        isVisible = false
+        isFocusPainted = false
+        margin = Insets(2, 8, 2, 8)
+        font = font.deriveFont(11.5f)
+        putClientProperty("JButton.buttonType", "roundRect")
+    }
+    private var currentPipelineAction: PipelineManagerApi.PipelineActionDescriptor? = null
+
     var allowPipelineSwitching = false
 
     private var beforeSelectedPipeline = -1
@@ -66,8 +84,22 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
     init {
         layout = GridBagLayout()
 
-        pipelineSelectorLabel.font = pipelineSelectorLabel.font.deriveFont(20.0f)
-        pipelineSelectorLabel.horizontalAlignment = JLabel.CENTER
+        pipelineSelectorLabel.font = pipelineSelectorLabel.font.deriveFont(Font.BOLD, 12.5f)
+        pipelineSelectorLabel.horizontalAlignment = JLabel.LEFT
+
+        pipelineActionBtt.addActionListener {
+            currentPipelineAction?.onAction?.invoke()
+        }
+        headerPanel.add(pipelineSelectorLabel, BorderLayout.WEST)
+        headerPanel.add(pipelineActionBtt, BorderLayout.EAST)
+
+        add(headerPanel, GridBagConstraints().apply {
+            gridx = 0
+            gridy = 0
+            weightx = 1.0
+            fill = GridBagConstraints.HORIZONTAL
+            insets = Insets(0, 0, 4, 0)
+        })
 
         pipelineSelector.cellRenderer = PipelineListIconRenderer(pipelineManager) { indexMap }
         pipelineSelector.selectionMode = ListSelectionModel.SINGLE_SELECTION
@@ -77,9 +109,10 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
         pipelineSelectorScroll.horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
 
         add(pipelineSelectorScroll, GridBagConstraints().apply {
-            gridy = 0
+            gridx = 0
+            gridy = 1
 
-            weightx = 0.5
+            weightx = 1.0
             weighty = 1.0
             fill = GridBagConstraints.BOTH
 
@@ -88,16 +121,34 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
         })
 
         add(buttonsPanel, GridBagConstraints().apply {
-            gridy = 1
-            ipady = 20
+            gridx = 0
+            gridy = 2
+            weightx = 1.0
+            fill = GridBagConstraints.HORIZONTAL
+            insets = Insets(6, 0, 0, 0)
         })
 
         registerListeners()
     }
 
+    fun updateContextualAction(action: PipelineManagerApi.PipelineActionDescriptor?) {
+        currentPipelineAction = action
+        if (action == null) {
+            pipelineActionBtt.isVisible = false
+            pipelineActionBtt.toolTipText = null
+        } else {
+            pipelineActionBtt.text = action.label
+            pipelineActionBtt.icon = action.icon
+            pipelineActionBtt.toolTipText = action.tooltip
+            pipelineActionBtt.isVisible = true
+        }
+        headerPanel.revalidate()
+        headerPanel.repaint()
+    }
+
     private fun registerListeners() {
         pipelineSelector.addListSelectionListener {
-            buttonsPanel.updateContextualAction(actionForListIndex(pipelineSelector.selectedIndex))
+            updateContextualAction(actionForListIndex(pipelineSelector.selectedIndex))
         }
 
         pipelineSelector.addMouseListener(object : MouseAdapter() {
@@ -148,7 +199,7 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                             }
                         }
                     }
-                    buttonsPanel.updateContextualAction(actionForListIndex(listIndex))
+                    updateContextualAction(actionForListIndex(listIndex))
                 } else if (pipelineSelector.model.size > 0) {
                     pipelineSelector.setSelectedIndex(0)
                 }
@@ -214,7 +265,7 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
         pipelineSelector.fixedCellWidth = 240
         pipelineSelector.model = listModel
 
-        buttonsPanel.updateContextualAction(actionForListIndex(pipelineSelector.selectedIndex))
+        updateContextualAction(actionForListIndex(pipelineSelector.selectedIndex))
         revalAndRepaint()
     }
 

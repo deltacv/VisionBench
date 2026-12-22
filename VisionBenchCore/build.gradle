@@ -17,6 +17,11 @@ ext.kotest_version = '5.7.2'
 def generatedResourcesDirProvider = layout.buildDirectory.dir("generated/resources/buildinfo/main")
 
 tasks.register('writeBuildInfoJson') {
+    inputs.property('versionString', project.provider { version.toString() })
+    inputs.property('standardVersionString', project.provider { standardVersion.toString() })
+    inputs.property('packagePlatform', project.provider { wpilibTools.currentPlatform.platformName })
+    inputs.property('opencvVersion', project.provider { opencvVersion.toString() })
+    inputs.property('paperVisionVersion', project.provider { paperVisionVersion.toString() })
     outputs.dir(generatedResourcesDirProvider)
 
     doLast {

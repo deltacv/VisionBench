@@ -188,7 +188,8 @@ class WorkspaceApiImpl(
     }
 
     override fun registerProjectAction(action: WorkspaceActionDescriptor) = apiImpl {
-        internalWorkspaceManager.registerProjectAction(action)
+        val ownerName = runCatching { owner.context.loader.pluginInfo.name }.getOrNull()
+        internalWorkspaceManager.registerProjectAction(action, ownerName)
         if (!ownedActionIds.contains(action.id)) {
             ownedActionIds.add(action.id)
         }

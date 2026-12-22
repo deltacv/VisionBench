@@ -13,9 +13,6 @@ import java.awt.Font
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.Insets
-import javax.swing.JPanel
-import javax.swing.border.EmptyBorder
-import javax.swing.border.TitledBorder
 
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -24,24 +21,16 @@ class SidebarPipelineTabPanel : SidebarPanel.TabJPanel(), KoinComponent {
 
     private val pipelineManager: PipelineManager by inject()
 
-
     val pipelineSelectorPanel = PipelineSelectorPanel()
     val sourceSelectorPanel = SourceSelectorPanel()
 
-
     val telemetryPanel = TelemetryPanel()
-
 
     init {
         font = font.deriveFont(Font.PLAIN, 14f)
 
         /* Pipeline Tab */
         layout = GridBagLayout()
-
-        pipelineSelectorPanel.border = TitledBorder("Pipelines").apply {
-            titleFont = titleFont.deriveFont(Font.BOLD)
-            border = EmptyBorder(0, 0, 0, 0)
-        }
 
         add(pipelineSelectorPanel, GridBagConstraints().apply {
             gridx = 0
@@ -51,13 +40,8 @@ class SidebarPipelineTabPanel : SidebarPanel.TabJPanel(), KoinComponent {
             weighty = 1.0
             fill = GridBagConstraints.BOTH
 
-            insets = Insets(10, 20, 5, 20)
+            insets = Insets(10, 14, 6, 14)
         })
-
-        sourceSelectorPanel.border = TitledBorder("Sources").apply {
-            titleFont = titleFont.deriveFont(Font.BOLD)
-            border = EmptyBorder(0, 0, 0, 0)
-        }
 
         add(sourceSelectorPanel, GridBagConstraints().apply {
             gridx = 0
@@ -67,7 +51,7 @@ class SidebarPipelineTabPanel : SidebarPanel.TabJPanel(), KoinComponent {
             weighty = 1.0
             fill = GridBagConstraints.BOTH
 
-            insets = Insets(-5, 20, -10, 20)
+            insets = Insets(6, 14, 6, 14)
         })
 
         add(telemetryPanel, GridBagConstraints().apply {
@@ -75,10 +59,10 @@ class SidebarPipelineTabPanel : SidebarPanel.TabJPanel(), KoinComponent {
             gridy = 2
 
             weightx = 1.0
-            weighty = 1.0
+            weighty = 0.85
             fill = GridBagConstraints.BOTH
 
-            insets = Insets(10, 20, 10, 20)
+            insets = Insets(6, 14, 10, 14)
         })
     }
 
@@ -88,7 +72,6 @@ class SidebarPipelineTabPanel : SidebarPanel.TabJPanel(), KoinComponent {
             pipelineManager.changePipeline(0)
         }
     }
-
 
     override fun onDeactivated() {
         pipelineSelectorPanel.isActive = false

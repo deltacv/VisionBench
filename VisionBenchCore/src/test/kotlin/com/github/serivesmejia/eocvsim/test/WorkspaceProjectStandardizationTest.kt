@@ -324,6 +324,7 @@ class WorkspaceProjectStandardizationTest : StringSpec({
             val onMainLoop = koin.get<EventHandler>(named("onMainLoop"))
 
             wm.workspaceFile = proj1
+            wm.awaitFileWatcherReady() shouldBe true
 
             val (_, apiA) = loaderA.createAndBind()
             val (_, apiB) = loaderB.createAndBind()
@@ -361,7 +362,14 @@ class WorkspaceProjectStandardizationTest : StringSpec({
             wApiB.onWorkspaceFilesChangeHook.attach { hitsB++ }
 
             oldFsA.writeText("plugin_a_file.txt", "hello")
-            runBlocking { delay(550) }
+            val watcherDeadline = System.currentTimeMillis() + 12_000L
+            runBlocking {
+                while (hitsB == 0 && System.currentTimeMillis() < watcherDeadline) {
+                    delay(50)
+                }
+                // Give a brief window to ensure any duplicate/echo for A would also have arrived
+                delay(150)
+            }
             hitsA shouldBe 0
             hitsB shouldBe 1
             wApiB.lastChangedPaths.map { it.toString() } shouldContain "/plugin_a_file.txt"
@@ -379,8 +387,13 @@ class WorkspaceProjectStandardizationTest : StringSpec({
             val proj3 = File(root, "Proj3")
             var createdOk: Boolean? = null
             wm.createWorkspaceWithTemplateAsync(proj3, "custom-tpl") { createdOk = it }
-            runBlocking { delay(250) }
-            onMainLoop.run()
+            val createDeadline = System.currentTimeMillis() + 5_000L
+            runBlocking {
+                while (createdOk == null && System.currentTimeMillis() < createDeadline) {
+                    delay(25)
+                    onMainLoop.run()
+                }
+            }
             createdOk shouldBe true
             wm.workspaceFile.canonicalFile shouldBe proj3.canonicalFile
             wm.workspaceConfig.javaCompilationEnabled shouldBe false

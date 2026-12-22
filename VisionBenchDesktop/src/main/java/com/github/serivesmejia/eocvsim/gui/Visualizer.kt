@@ -18,6 +18,7 @@ import com.github.serivesmejia.eocvsim.gui.component.CollapsiblePanelX
 import com.github.serivesmejia.eocvsim.gui.component.tuner.ColorPicker
 import com.github.serivesmejia.eocvsim.gui.component.tuner.TunableFieldPanel
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.InputSourceDropTarget
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.ProjectHeaderBar
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.SidebarPanel
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.TopMenuBar
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.opmode.OpModeSelectorPanel
@@ -98,6 +99,9 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         private set
 
     lateinit var sidebarContainer: JPanel
+        private set
+
+    lateinit var projectHeaderBar: ProjectHeaderBar
         private set
 
     lateinit var sidebarPanel: SidebarPanel
@@ -198,6 +202,7 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         menuBar = TopMenuBar()
         tunerMenuPanel = JPanel()
 
+        projectHeaderBar = ProjectHeaderBar()
         sidebarPanel = SidebarPanel()
 
         sidebarPipelineTabPanel = SidebarPipelineTabPanel()
@@ -211,9 +216,10 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         sidebarPanel.add("OpMode", sidebarOpModeTabPanel)
 
         sidebarContainer = JPanel().apply {
-            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            layout = BorderLayout()
             border = BorderFactory.createMatteBorder(0, 1, 0, 0, UIManager.getColor("Separator.foreground"))
-            add(sidebarPanel)
+            add(projectHeaderBar, BorderLayout.NORTH)
+            add(sidebarPanel, BorderLayout.CENTER)
         }
 
         frame.jMenuBar = menuBar
@@ -449,6 +455,7 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         workspaceManager.onWorkspaceChange {
             onMainUpdate.once {
                 syncJavaCompileButtonsEnabled()
+                projectHeaderBar.refresh()
             }
         }
 
@@ -509,7 +516,7 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         SwingUtilities.invokeLater {
             menuBar.workspCompile.isEnabled = enabled
             menuBar.workspJavaCompileToggle.isSelected = workspaceManager.workspaceConfig.javaCompilationEnabled
-            pipelineSelectorPanel.buttonsPanel.pipelineCompileBtt.isEnabled = enabled
+            projectHeaderBar.syncBuildState()
         }
     }
 

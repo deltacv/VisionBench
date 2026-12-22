@@ -14,9 +14,13 @@ import com.github.serivesmejia.eocvsim.util.extension.clipUpperZero
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
-import java.awt.FlowLayout
+import java.awt.BorderLayout
+import java.awt.Dimension
+import java.awt.Font
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
+import java.awt.GridLayout
+import java.awt.Insets
 import java.awt.event.MouseAdapter
 import javax.swing.*
 
@@ -35,6 +39,11 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
 
     val sourceSelectorLabel = JLabel("Sources")
 
+    private val headerPanel = JPanel(BorderLayout()).apply {
+        preferredSize = Dimension(0, 22)
+        minimumSize = Dimension(0, 22)
+    }
+
     private var beforeSelectedSource = ""
     private var beforeSelectedSourceIndex = 0
 
@@ -43,13 +52,17 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
     init {
         layout = GridBagLayout()
 
-        sourceSelectorLabel.font = sourceSelectorLabel.font.deriveFont(20.0f)
-        sourceSelectorLabel.horizontalAlignment = JLabel.CENTER
+        sourceSelectorLabel.font = sourceSelectorLabel.font.deriveFont(Font.BOLD, 12.5f)
+        sourceSelectorLabel.horizontalAlignment = JLabel.LEFT
+        headerPanel.add(sourceSelectorLabel, BorderLayout.WEST)
 
-        // add(sourceSelectorLabel, GridBagConstraints().apply {
-        //    gridy = 0
-        //    ipady = 20
-        //})
+        add(headerPanel, GridBagConstraints().apply {
+            gridx = 0
+            gridy = 0
+            weightx = 1.0
+            fill = GridBagConstraints.HORIZONTAL
+            insets = Insets(0, 0, 4, 0)
+        })
 
         sourceSelector.selectionMode = ListSelectionModel.SINGLE_SELECTION
 
@@ -58,9 +71,10 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
         sourceSelectorScroll.horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
 
         add(sourceSelectorScroll, GridBagConstraints().apply {
-            gridy = 0
+            gridx = 0
+            gridy = 1
 
-            weightx = 0.5
+            weightx = 1.0
             weighty = 1.0
             fill = GridBagConstraints.BOTH
 
@@ -71,20 +85,22 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
         //different icons
         sourceSelector.cellRenderer = SourcesListIconRenderer(inputSourceManager)
 
-
         sourceSelectorCreateBtt.addActionListener {
             dialogFactory.createSourceExDialog()
         }
 
-        sourceSelectorButtonsContainer = JPanel(FlowLayout(FlowLayout.CENTER))
+        sourceSelectorButtonsContainer = JPanel(GridLayout(1, 2, 6, 0))
 
         sourceSelectorButtonsContainer.add(sourceSelectorCreateBtt)
         sourceSelectorButtonsContainer.add(sourceSelectorDeleteBtt)
         sourceSelectorDeleteBtt.isEnabled = false
 
         add(sourceSelectorButtonsContainer, GridBagConstraints().apply {
-            gridy = 1
-            ipady = 20
+            gridx = 0
+            gridy = 2
+            weightx = 1.0
+            fill = GridBagConstraints.HORIZONTAL
+            insets = Insets(6, 0, 0, 0)
         })
 
         registerListeners()
@@ -211,4 +227,3 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
     }
 
 }
-

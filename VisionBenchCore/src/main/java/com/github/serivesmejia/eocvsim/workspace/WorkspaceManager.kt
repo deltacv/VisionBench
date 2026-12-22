@@ -92,11 +92,15 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
     private var isWorkspaceInitialized = false
     private val configLock = Any()
 
+    private val actionOwners = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     val registeredTemplates: List<WorkspaceTemplateDescriptor>
         get() = templateEntries.map { it.descriptor }
 
     val registeredActions: List<WorkspaceActionDescriptor>
         get() = actionEntries.toList()
+
+    fun actionOwnerName(actionId: String): String? = actionOwners[actionId]
 
     val isDefaultWorkspace: Boolean
         get() = isDefaultWorkspaceFolder(workspaceFile)
@@ -297,6 +301,9 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
         }
     }
 
+    internal fun awaitFileWatcherReady(timeoutMs: Long = 5000L): Boolean =
+        ::fileWatcher.isInitialized && fileWatcher.awaitReady(timeoutMs)
+
     private fun restartFileWatcher() {
         stopFileWatcher()
 
@@ -407,7 +414,7 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
         }
     }
 
-    fun registerProjectAction(action: WorkspaceActionDescriptor) {
+    fun registerProjectAction(action: WorkspaceActionDescriptor, ownerName: String? = null) {
         require(action.id.isNotBlank()) { "Action id must not be blank" }
         require(action.title.isNotBlank()) { "Action title must not be blank" }
 
@@ -416,12 +423,16 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
                 throw IllegalArgumentException("Project action id '${action.id}' is already registered")
             }
             actionEntries.add(action)
+            if (!ownerName.isNullOrBlank()) {
+                actionOwners[action.id] = ownerName.trim()
+            }
         }
     }
 
     fun unregisterProjectAction(actionId: String) {
         synchronized(actionEntries) {
             actionEntries.removeIf { it.id == actionId }
+            actionOwners.remove(actionId)
         }
     }
 
