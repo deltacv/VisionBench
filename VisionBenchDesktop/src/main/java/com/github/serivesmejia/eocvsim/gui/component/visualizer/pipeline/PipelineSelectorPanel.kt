@@ -6,6 +6,7 @@
 package com.github.serivesmejia.eocvsim.gui.component.visualizer.pipeline
 
 import com.github.serivesmejia.eocvsim.gui.Visualizer
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.executePipelineActionWithSwingUi
 import com.github.serivesmejia.eocvsim.gui.util.icon.PipelineListIconRenderer
 import com.github.serivesmejia.eocvsim.pipeline.PipelineData
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
@@ -88,7 +89,8 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
         pipelineSelectorLabel.horizontalAlignment = JLabel.LEFT
 
         pipelineActionBtt.addActionListener {
-            currentPipelineAction?.onAction?.invoke()
+            val action = currentPipelineAction ?: return@addActionListener
+            executePipelineActionWithSwingUi(this, action)
         }
         headerPanel.add(pipelineSelectorLabel, BorderLayout.WEST)
         headerPanel.add(pipelineActionBtt, BorderLayout.EAST)
@@ -163,7 +165,7 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                     val popup = JPopupMenu()
                     val item = JMenuItem(action.label, action.icon).apply {
                         toolTipText = action.tooltip
-                        addActionListener { action.onAction() }
+                        addActionListener { executePipelineActionWithSwingUi(this@PipelineSelectorPanel, action) }
                     }
                     popup.add(item)
                     popup.show(pipelineSelector, e.x, e.y)
@@ -174,7 +176,9 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
 
                 if (e.clickCount == 2) {
                     if (listIndex != -1) {
-                        actionForListIndex(listIndex)?.onAction?.invoke()
+                        actionForListIndex(listIndex)?.let {
+                            executePipelineActionWithSwingUi(this@PipelineSelectorPanel, it)
+                        }
                     }
                     return
                 }

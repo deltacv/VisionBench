@@ -1,82 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-
-	interface Status {
-		version: string;
-		mjpegPort: number;
-		activePipeline: string;
-		activePipelineIndex: number;
-		activeSource: string | null;
-		paused: boolean;
-		overlay: boolean;
-		buildRunning: boolean;
-		fps: number;
-		pipelineMs: number;
-		overheadMs: number;
-	}
-
-	interface PipelineInfo {
-		index: number;
-		name: string;
-		fullName: string;
-		source: string;
-	}
-
-	interface TunableValueInfo {
-		index: number;
-		value: string;
-	}
-
-	interface TunableFieldInfo {
-		name: string;
-		type: string;
-		allowMode: string;
-		values: TunableValueInfo[];
-	}
-
-	interface SourceItemInfo {
-		name: string;
-		type: string;
-		isDefault: boolean;
-	}
-
-	interface CameraModeInfo {
-		width: number;
-		height: number;
-		fps: number;
-		pixelFormat: string;
-	}
-
-	interface CameraDeviceInfo {
-		dev: number;
-		name: string;
-		path: string;
-		vendorId: number;
-		productId: number;
-		suggestedName: string;
-		modes: CameraModeInfo[];
-	}
-
-	interface EnumOption {
-		name: string;
-		label: string;
-	}
-
-	interface ConfigData {
-		pauseOnImages: boolean;
-		webcamOpenTimeoutSec: number;
-		webcamNewFrameTimeoutSec: number;
-		pipelineTimeout: string;
-		pipelineMaxFps: string;
-		videoRecordingSize: { width: number; height: number };
-		videoRecordingFps: string;
-		autoAcceptSuperAccessOnTrusted: boolean;
-		workspacePath: string;
-		options: {
-			pipelineFps: EnumOption[];
-			pipelineTimeout: EnumOption[];
-		};
-	}
+	import type {
+		CameraDeviceInfo,
+		ConfigData,
+		PipelineInfo,
+		SourceItemInfo,
+		Status,
+		TunableFieldInfo,
+		WorkspaceActionInfo,
+		WorkspaceData
+	} from '../lib/types';
+	import TopBar from '../lib/components/TopBar.svelte';
+	import StreamViewport from '../lib/components/StreamViewport.svelte';
+	import ProjectsModal from '../lib/components/ProjectsModal.svelte';
+	import WorkspaceActionModal from '../lib/components/WorkspaceActionModal.svelte';
 
 	let status = $state<Status | null>(null);
 	let pipelines = $state<PipelineInfo[]>([]);
@@ -92,7 +29,6 @@
 	let fpsHistory = $state<number[]>([]);
 	let copiedStreamUrl = $state(false);
 	let sliderBounds = $state<Record<string, { min: number; max: number }>>({});
-	let streamContainer: HTMLElement | null = null;
 
 	// Create Input Source modal state
 	let showCreateSource = $state(false);
@@ -121,6 +57,33 @@
 	let configData = $state<ConfigData | null>(null);
 	let savingConfig = $state(false);
 	let settingsError = $state<string | null>(null);
+
+	// Unified Project modal state
+	let workspace = $state<WorkspaceData | null>(null);
+	let showProjectModal = $state(false);
+	let projectBusy = $state(false);
+	let showPipelineNewMenu = $state(false);
+	let activeWorkspaceAction = $state<WorkspaceActionInfo | null>(null);
+	let actionToast = $state<{ message: string; ok: boolean } | null>(null);
+	let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function showActionToast(message: string, ok = true) {
+		if (toastTimer) clearTimeout(toastTimer);
+		actionToast = { message, ok };
+		toastTimer = setTimeout(() => {
+			actionToast = null;
+		}, 4500);
+	}
+
+	const groupedWorkspaceActions = $derived.by(() => {
+		const groups: Record<string, WorkspaceActionInfo[]> = {};
+		for (const act of workspace?.actions ?? []) {
+			const owner = act.owner || 'Plugins';
+			if (!groups[owner]) groups[owner] = [];
+			groups[owner].push(act);
+		}
+		return Object.entries(groups);
+	});
 
 	const activeSourceItem = $derived(
 		sourceItems.find((s) => s.name === status?.activeSource) ?? null
@@ -228,11 +191,12 @@
 	}
 
 	async function fetchAll() {
-		const [statusRes, pipesRes, sourcesRes, tunablesRes] = await Promise.all([
+		const [statusRes, pipesRes, sourcesRes, tunablesRes, workspaceRes] = await Promise.all([
 			fetch('/api/status'),
 			fetch('/api/pipelines'),
 			fetch('/api/sources'),
-			fetch('/api/tunables')
+			fetch('/api/tunables'),
+			fetch('/api/workspace')
 		]);
 		if (statusRes.ok) {
 			const s: Status = await statusRes.json();
@@ -251,6 +215,9 @@
 		if (tunablesRes.ok) {
 			tunables = await tunablesRes.json();
 		}
+		if (workspaceRes.ok) {
+			workspace = await workspaceRes.json();
+		}
 	}
 
 	function connectWebSocket() {
@@ -268,6 +235,9 @@
 					status = msg.status;
 					if (msg.status) pushFpsSample(msg.status.fps);
 					tunables = msg.tunables ?? [];
+					if (msg.workspace) {
+						workspace = msg.workspace;
+					}
 					break;
 				case 'status':
 					status = msg.data;
@@ -293,6 +263,9 @@
 					break;
 				case 'configUpdated':
 					configData = msg.data ?? null;
+					break;
+				case 'workspaceUpdated':
+					workspace = msg.data ?? null;
 					break;
 				case 'tunablesUpdated':
 					tunables = msg.data.fields ?? [];
@@ -521,6 +494,51 @@
 		await fetch('/api/workspace/build', { method: 'POST' });
 	}
 
+	async function openProjectModal() {
+		showProjectModal = true;
+		const res = await fetch('/api/workspace');
+		if (res.ok) {
+			workspace = await res.json();
+		}
+	}
+
+	async function toggleJavaCompilation() {
+		if (!workspace) return;
+		projectBusy = true;
+		try {
+			const res = await fetch('/api/workspace/java-compilation', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ enabled: !workspace.javaCompilationEnabled })
+			});
+			const data = await res.json().catch(() => ({}));
+			if (res.ok && data.workspace) {
+				workspace = data.workspace;
+			}
+		} finally {
+			projectBusy = false;
+		}
+	}
+
+	async function triggerWorkspaceAction(act: WorkspaceActionInfo) {
+		showPipelineNewMenu = false;
+		if ((act.fields?.length ?? 0) > 0 || Boolean(act.confirmMessage)) {
+			activeWorkspaceAction = act;
+			return;
+		}
+		const res = await fetch('/api/workspace/action', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ id: act.id })
+		});
+		const data = await res.json().catch(() => ({}));
+		if (!res.ok) {
+			showActionToast(data.error ?? 'Action failed', false);
+		} else if (data.message) {
+			showActionToast(data.message, true);
+		}
+	}
+
 	async function updateTunable(name: string, index: number, value: string) {
 		tunables = tunables.map((f) =>
 			f.name === name
@@ -545,167 +563,36 @@
 		setTimeout(() => (copiedStreamUrl = false), 1500);
 	}
 
-	function toggleFullscreen() {
-		if (!streamContainer) return;
-		if (document.fullscreenElement) {
-			document.exitFullscreen();
-		} else {
-			streamContainer.requestFullscreen();
-		}
-	}
-
 	onMount(() => {
 		fetchAll();
 		connectWebSocket();
 	});
 </script>
 
-<div class="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col selection:bg-sky-500/30">
-	<!-- Top Telemetry Header -->
-	<header
-		class="sticky top-0 z-20 border-b border-zinc-800/80 bg-zinc-900/90 backdrop-blur px-5 py-2.5 flex flex-wrap items-center justify-between gap-4"
-	>
-		<div class="flex items-center gap-3">
-			<div
-				class="h-8 w-8 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center font-bold text-white text-sm shadow-sm shadow-sky-500/20"
-			>
-				VB
-			</div>
-			<div>
-				<div class="flex items-center gap-2">
-					<span class="text-base font-semibold tracking-tight text-white">VisionBench</span>
-					<span class="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] font-mono text-zinc-400">
-						{status?.version ?? 'connecting...'}
-					</span>
-				</div>
-				<div class="flex items-center gap-2 text-[11px] text-zinc-400">
-					<span class="flex items-center gap-1 {wsConnected ? 'text-emerald-400' : 'text-amber-400'}">
-						<span
-							class="h-1.5 w-1.5 rounded-full {wsConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}"
-						></span>
-						{wsConnected ? 'Live WS' : 'Reconnecting'}
-					</span>
-					<span>•</span>
-					<span class="font-mono truncate max-w-[220px]">{status?.activePipeline || 'No Pipeline'}</span>
-				</div>
-			</div>
-		</div>
-
-		<!-- Live Telemetry & Sparkline -->
-		<div class="flex items-center gap-2.5 text-xs font-mono">
-			{#if fpsSparklinePoints}
-				<div class="hidden sm:flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950/80 px-2.5 py-1">
-					<svg width="120" height="24" class="overflow-visible">
-						<polyline
-							fill="none"
-							stroke="#34d399"
-							stroke-width="1.75"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							points={fpsSparklinePoints}
-						/>
-					</svg>
-				</div>
-			{/if}
-
-			<div class="rounded-lg border border-zinc-800 bg-zinc-950/80 px-3 py-1.5">
-				<span class="text-zinc-500">FPS</span>
-				<span class="ml-1.5 font-semibold text-emerald-400">
-					{status ? status.fps.toFixed(1) : '--'}
-				</span>
-			</div>
-			<div class="rounded-lg border border-zinc-800 bg-zinc-950/80 px-3 py-1.5">
-				<span class="text-zinc-500">PIPE</span>
-				<span class="ml-1.5 font-semibold text-sky-400">{status?.pipelineMs ?? '--'} ms</span>
-			</div>
-			<div class="rounded-lg border border-zinc-800 bg-zinc-950/80 px-3 py-1.5">
-				<span class="text-zinc-500">OVH</span>
-				<span
-					class="ml-1.5 font-semibold {(status?.overheadMs ?? 0) > 25 ? 'text-amber-400' : 'text-zinc-200'}"
-				>
-					{status?.overheadMs ?? '--'} ms
-				</span>
-			</div>
-			<button
-				type="button"
-				onclick={openSettingsModal}
-				class="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 transition cursor-pointer"
-			>
-				Settings
-			</button>
-		</div>
-	</header>
+<div class="min-h-screen lg:h-screen lg:overflow-hidden bg-zinc-950 text-zinc-100 flex flex-col selection:bg-sky-500/30">
+	<TopBar
+		{status}
+		{workspace}
+		{wsConnected}
+		{fpsSparklinePoints}
+		onOpenProjects={openProjectModal}
+		onOpenSettings={openSettingsModal}
+	/>
 
 	<!-- Main Workspace -->
-	<main class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 max-w-[1800px] w-full mx-auto">
-		<!-- Video Viewport -->
-		<section
-			bind:this={streamContainer}
-			class="lg:col-span-8 flex flex-col rounded-xl border border-zinc-800 bg-zinc-900 overflow-hidden shadow-lg"
-		>
-			<div class="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-2.5 bg-zinc-900/95">
-				<div class="flex items-center gap-2 text-sm font-medium">
-					<span class="text-zinc-200">MJPEG Stream</span>
-					{#if status?.paused}
-						<span class="text-xs text-amber-400">· Paused</span>
-					{/if}
-				</div>
-
-				<div class="flex items-center gap-1.5">
-					<button
-						onclick={toggleOverlay}
-						disabled={!status}
-						title="Toggle Skia/Canvas onDrawFrame overlay"
-						class="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs hover:bg-zinc-700 transition cursor-pointer disabled:opacity-50"
-					>
-						{status?.overlay ? 'Disable Overlay' : 'Enable Overlay'}
-					</button>
-					<button
-						onclick={copyStreamUrl}
-						disabled={!streamUrl}
-						class="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs hover:bg-zinc-700 transition cursor-pointer disabled:opacity-50"
-					>
-						{copiedStreamUrl ? 'Copied!' : 'Copy URL'}
-					</button>
-					<button
-						onclick={() => (streamNonce += 1)}
-						class="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs hover:bg-zinc-700 transition cursor-pointer"
-					>
-						Reload
-					</button>
-					<button
-						onclick={toggleFullscreen}
-						class="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs hover:bg-zinc-700 transition cursor-pointer"
-					>
-						Fullscreen
-					</button>
-					<button
-						onclick={togglePause}
-						disabled={!status}
-						class="rounded-md px-3 py-1 text-xs font-medium transition cursor-pointer disabled:opacity-50 {status?.paused
-							? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-							: 'bg-amber-600 hover:bg-amber-500 text-white'}"
-					>
-						{status?.paused ? 'Resume' : 'Pause'}
-					</button>
-				</div>
-			</div>
-
-			<div class="relative flex-1 bg-black flex items-center justify-center min-h-[420px] p-2">
-				{#if streamUrl}
-					<img
-						src={streamUrl}
-						alt="VisionBench MJPEG Stream"
-						class="max-h-[78vh] w-auto object-contain rounded"
-					/>
-				{:else}
-					<p class="text-sm text-zinc-500">Waiting for stream...</p>
-				{/if}
-			</div>
-		</section>
+	<main class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 max-w-[1800px] w-full mx-auto">
+		<StreamViewport
+			{status}
+			{streamUrl}
+			{copiedStreamUrl}
+			onToggleOverlay={toggleOverlay}
+			onCopyUrl={copyStreamUrl}
+			onReload={() => (streamNonce += 1)}
+			onTogglePause={togglePause}
+		/>
 
 		<!-- Right Tabbed Sidebar -->
-		<aside class="lg:col-span-4 flex flex-col rounded-xl border border-zinc-800 bg-zinc-900 overflow-hidden shadow-lg">
+		<aside class="lg:col-span-4 flex flex-col rounded-xl border border-zinc-800 bg-zinc-900 overflow-hidden shadow-lg min-h-0">
 			<!-- Tabs -->
 			<nav class="grid grid-cols-3 border-b border-zinc-800 bg-zinc-950/60 text-xs font-medium">
 				<button
@@ -785,10 +672,51 @@
 
 					<!-- Pipeline Search + List -->
 					<div class="flex flex-col gap-2 flex-1 min-h-0">
-						<div class="flex items-center justify-between">
+						<div class="flex items-center justify-between relative">
 							<span class="text-xs font-medium uppercase tracking-wider text-zinc-400">
 								Pipelines ({pipelines.length})
 							</span>
+							{#if groupedWorkspaceActions.length > 0}
+								<div class="relative">
+									<button
+										type="button"
+										onclick={() => (showPipelineNewMenu = !showPipelineNewMenu)}
+										class="rounded border border-sky-700/70 bg-sky-950/60 px-2 py-0.5 text-[11px] font-medium text-sky-300 hover:bg-sky-900/70 transition cursor-pointer flex items-center gap-1"
+									>
+										<span>+ New</span>
+										<span class="text-[9px]">▾</span>
+									</button>
+
+									{#if showPipelineNewMenu}
+										<button
+											type="button"
+											aria-label="Close menu"
+											onclick={() => (showPipelineNewMenu = false)}
+											class="fixed inset-0 z-30 cursor-default"
+										></button>
+										<div
+											class="absolute right-0 mt-1.5 w-64 rounded-lg border border-zinc-700 bg-zinc-900 shadow-xl z-40 py-1.5 divide-y divide-zinc-800"
+										>
+											{#each groupedWorkspaceActions as [owner, actions] (owner)}
+												<div class="py-1">
+													<div class="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+														{owner}
+													</div>
+													{#each actions as act (act.id)}
+														<button
+															type="button"
+															onclick={() => triggerWorkspaceAction(act)}
+															class="w-full text-left px-3 py-1.5 text-xs text-zinc-200 hover:bg-sky-500/15 hover:text-sky-200 transition cursor-pointer"
+														>
+															{act.title}
+														</button>
+													{/each}
+												</div>
+											{/each}
+										</div>
+									{/if}
+								</div>
+							{/if}
 						</div>
 
 						<input
@@ -811,9 +739,11 @@
 									<span
 										class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono {p.source === 'CLASSPATH'
 											? 'bg-zinc-800 text-zinc-400'
-											: 'bg-indigo-500/20 text-indigo-300'}"
+											: p.source === 'PLUGIN'
+												? 'bg-sky-500/20 text-sky-300'
+												: 'bg-indigo-500/20 text-indigo-300'}"
 									>
-										{p.source === 'CLASSPATH' ? 'CORE' : 'WORKSPACE'}
+										{p.source === 'CLASSPATH' ? 'CORE' : p.source === 'PLUGIN' ? 'PLUGIN' : 'JAVA'}
 									</span>
 								</button>
 							{/each}
@@ -918,12 +848,29 @@
 					{/if}
 				{:else}
 					<!-- Build Workspace Tab -->
+					<div class="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs">
+						<span class="text-zinc-400">
+							Java Compilation:
+							<span class={workspace?.javaCompilationEnabled ? 'text-emerald-400 font-medium' : 'text-zinc-500'}>
+								{workspace?.javaCompilationEnabled ? 'Enabled' : 'Disabled'}
+							</span>
+						</span>
+						<button
+							type="button"
+							onclick={toggleJavaCompilation}
+							disabled={projectBusy || !workspace}
+							class="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer disabled:opacity-50"
+						>
+							{workspace?.javaCompilationEnabled ? 'Disable' : 'Enable'}
+						</button>
+					</div>
+
 					<button
 						onclick={triggerBuild}
-						disabled={status?.buildRunning}
+						disabled={status?.buildRunning || !workspace?.javaCompilationEnabled}
 						class="w-full rounded-lg bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50 transition cursor-pointer"
 					>
-						{status?.buildRunning ? 'Building Workspace...' : 'Build Workspace'}
+						{status?.buildRunning ? 'Building Java Files...' : 'Build Java Files'}
 					</button>
 
 					{#if buildStatus}
@@ -1335,6 +1282,39 @@
 					</div>
 				{/if}
 			</div>
+		</div>
+	{/if}
+
+	<ProjectsModal
+		open={showProjectModal}
+		{workspace}
+		onClose={() => (showProjectModal = false)}
+		onWorkspaceUpdated={(ws) => (workspace = ws)}
+		onRunAction={triggerWorkspaceAction}
+	/>
+
+	<WorkspaceActionModal
+		action={activeWorkspaceAction}
+		onClose={() => (activeWorkspaceAction = null)}
+		onCompleted={(msg) => {
+			if (msg) showActionToast(msg, true);
+		}}
+	/>
+
+	{#if actionToast}
+		<div
+			class="fixed bottom-4 right-4 z-[70] max-w-sm rounded-lg border px-4 py-2.5 text-xs shadow-xl flex items-center gap-3 {actionToast.ok
+				? 'border-emerald-700/70 bg-emerald-950/90 text-emerald-200'
+				: 'border-rose-700/70 bg-rose-950/90 text-rose-200'}"
+		>
+			<span class="flex-1">{actionToast.message}</span>
+			<button
+				type="button"
+				onclick={() => (actionToast = null)}
+				class="text-zinc-400 hover:text-zinc-100 cursor-pointer"
+			>
+				✕
+			</button>
 		</div>
 	{/if}
 </div>

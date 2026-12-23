@@ -353,7 +353,7 @@ class WorkspaceProjectStandardizationTest : StringSpec({
                 }
             })
 
-            wApiA.registerProjectAction(WorkspaceActionDescriptor("act-1", "Do Something") {})
+            wApiA.registerProjectAction(WorkspaceActionDescriptor("act-1", "Do Something", onAction = {}))
 
             // Anti-echo: A writes -> B receives event, A does not
             var hitsA = 0

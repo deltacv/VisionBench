@@ -315,7 +315,7 @@ class TopMenuBar : JMenuBar(), KoinComponent {
         }
         dynamicActionComponents.clear()
 
-        val pluginItems = buildGroupedPluginMenuItems(workspaceManager) { getOrCreateActionFs() }
+        val pluginItems = buildGroupedPluginMenuItems(workspaceManager, visualizer.frame) { getOrCreateActionFs() }
         if (pluginItems.isNotEmpty()) {
             val sep = JPopupMenu.Separator()
             mWorkspMenu.popupMenu.add(sep)

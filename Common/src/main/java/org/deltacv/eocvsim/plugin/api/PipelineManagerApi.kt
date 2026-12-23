@@ -269,7 +269,12 @@ abstract class PipelineManagerApi(owner: EOCVSimPlugin) : Api(owner) {
         val label: String,
         val icon: Icon? = null,
         val tooltip: String? = null,
-        val onAction: () -> Unit
+        val onAction: () -> Unit = {},
+        val confirmMessage: String? = null,
+        val destructive: Boolean = false,
+        val submitLabel: String = "Apply",
+        val fields: List<WorkspaceActionField> = emptyList(),
+        val onSubmit: ((inputs: WorkspaceActionInputs) -> WorkspaceActionResult)? = null
     ) {
         init {
             require(label.isNotBlank()) { "PipelineActionDescriptor label must not be blank" }

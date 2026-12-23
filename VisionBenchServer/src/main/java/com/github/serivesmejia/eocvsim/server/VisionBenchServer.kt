@@ -18,6 +18,7 @@ import com.github.serivesmejia.eocvsim.server.routes.TunerRoutes
 import com.github.serivesmejia.eocvsim.server.routes.WorkspaceRoutes
 import com.github.serivesmejia.eocvsim.tuner.TunerManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
+import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import io.javalin.Javalin
 import io.javalin.json.JavalinJackson
 import io.javalin.websocket.WsContext
@@ -47,6 +48,7 @@ class VisionBenchServer(
     private val pipelineManager: PipelineManager by inject()
     private val inputSourceManager: InputSourceManager by inject()
     private val tunerManager: TunerManager by inject()
+    private val workspaceManager: WorkspaceManager by inject()
     private val stats: PipelineStatisticsCalculator by inject()
     private val viewport: OpenCvViewport by inject()
     private val onInitFinished: EventHandler by inject(named("onInitFinished"))
@@ -65,12 +67,13 @@ class VisionBenchServer(
     private val sourceRoutes = SourceRoutes(mapper)
     private val tunerRoutes = TunerRoutes(mapper)
     private val configRoutes = ConfigRoutes(mapper, ::broadcastEvent)
+    private val workspaceRoutes = WorkspaceRoutes(mapper, ::broadcastEvent)
     private val routeGroups: List<ServerRoutes> = listOf(
         PipelineRoutes(mapper, ::buildStatusSnapshot),
         sourceRoutes,
         tunerRoutes,
         configRoutes,
-        WorkspaceRoutes(),
+        workspaceRoutes,
         StreamRoutes(
             mapper = mapper,
             getOverlayEnabled = { overlayEnabled },
@@ -145,7 +148,8 @@ class VisionBenchServer(
                         mapOf(
                             "type" to "snapshot",
                             "status" to buildStatusSnapshot(),
-                            "tunables" to tunerRoutes.buildTunablesPayload()
+                            "tunables" to tunerRoutes.buildTunablesPayload(),
+                            "workspace" to workspaceRoutes.buildWorkspacePayload()
                         )
                     )
                 )
@@ -198,6 +202,9 @@ class VisionBenchServer(
         }
         inputSourceManager.onInputSourceRemoved {
             broadcastEvent("sourcesUpdated", sourceRoutes.buildSourcesPayload())
+        }
+        workspaceManager.onWorkspaceChange {
+            broadcastEvent("workspaceUpdated", workspaceRoutes.buildWorkspacePayload())
         }
     }
 

@@ -12,6 +12,7 @@ import com.github.serivesmejia.eocvsim.util.ReflectUtil
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import com.qualcomm.robotcore.eventloop.opmode.OpMode
 import io.javalin.Javalin
+import org.deltacv.eocvsim.plugin.api.WorkspaceActionResult
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
@@ -38,11 +39,22 @@ class PipelineRoutes(
                         if (p.hidden || ReflectUtil.hasSuperclass(p.clazz, OpMode::class.java)) {
                             null
                         } else {
+                            val act = pipelineManager.getPipelineAction(p.clazz)
                             mapOf(
                                 "index" to idx,
                                 "name" to p.clazz.simpleName,
                                 "fullName" to p.clazz.name,
-                                "source" to p.source.name
+                                "source" to p.source.name,
+                                "action" to act?.let {
+                                    mapOf(
+                                        "label" to it.label,
+                                        "tooltip" to it.tooltip,
+                                        "confirmMessage" to it.confirmMessage,
+                                        "destructive" to it.destructive,
+                                        "submitLabel" to it.submitLabel,
+                                        "fields" to serializeActionFields(it.fields)
+                                    )
+                                }
                             )
                         }
                     }
@@ -85,6 +97,50 @@ class PipelineRoutes(
         javalin.post("/api/pipelines/resume") { ctx ->
             onMainLoop.once { pipelineManager.setPaused(false) }
             ctx.json(mapOf("ok" to true, "paused" to false))
+        }
+
+        javalin.post("/api/pipelines/action") { ctx ->
+            val (indexStr, inputsNode) = extractActionRequest(ctx, mapper)
+            val index = indexStr.toIntOrNull() ?: -1
+            val pipelineData = pipelineManager.pipelines.getOrNull(index)
+            if (pipelineData == null) {
+                ctx.status(404).json(mapOf("error" to "Pipeline not found"))
+                return@post
+            }
+            val action = pipelineManager.getPipelineAction(pipelineData.clazz)
+            if (action == null) {
+                ctx.status(404).json(mapOf("error" to "No contextual action registered for this pipeline"))
+                return@post
+            }
+
+            if (action.fields.isEmpty() && action.onSubmit == null) {
+                action.onAction()
+                ctx.json(mapOf("ok" to true))
+                return@post
+            }
+
+            val (typedInputs, validationError) = parseAndValidateActionInputs(ctx, action.fields, inputsNode)
+            if (validationError != null || typedInputs == null) {
+                ctx.status(400).json(mapOf("error" to (validationError ?: "Invalid inputs")))
+                return@post
+            }
+
+            val result = try {
+                action.onSubmit?.invoke(typedInputs) ?: run {
+                    action.onAction()
+                    WorkspaceActionResult(true)
+                }
+            } catch (e: Exception) {
+                ctx.status(500).json(mapOf("error" to (e.message ?: "Action failed")))
+                return@post
+            }
+
+            if (!result.success) {
+                ctx.status(400).json(mapOf("ok" to false, "error" to (result.message ?: "Action failed")))
+                return@post
+            }
+
+            ctx.json(mapOf("ok" to true, "message" to result.message))
         }
     }
 }

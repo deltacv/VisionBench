@@ -16,7 +16,6 @@ import org.jetbrains.skia.Surface
 import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.core.Size
-import org.opencv.imgproc.Imgproc
 import org.openftc.easyopencv.MatRecycler
 import org.openftc.easyopencv.OpenCvCamera.ViewportRenderingPolicy
 import org.openftc.easyopencv.OpenCvViewRenderer
@@ -57,16 +56,18 @@ class OffscreenSkiaOpenCvViewport(
         PAUSED
     }
 
+    @Volatile
+    private var fpsMeterEnabled = false
+
     val renderer = OpenCvViewRenderer(false, fpsMeterDescriptor)
 
+    @Volatile
     private var renderHook: RenderHook? = null
     private val outputPosters = mutableListOf<MatPoster>()
 
     private var surface: Surface? = null
     private var skiaBitmap: SkiaBitmap? = null
     private var skiaImageInfo: ImageInfo? = null
-    private var pixelBuffer: ByteArray? = null
-    private var tmpMat: Mat? = null
     private var outputRecycler: MatRecycler? = null
 
     // Conflating 1-frame async render queue so Skia never stalls the pipeline thread
@@ -147,14 +148,11 @@ class OffscreenSkiaOpenCvViewport(
 
             surface?.close()
             skiaBitmap?.close()
-            tmpMat?.release()
 
-            val info = ImageInfo(safeW, safeH, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL)
-            surface = Surface.makeRasterN32Premul(safeW, safeH)
+            val info = ImageInfo(safeW, safeH, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
+            surface = Surface.makeRaster(info)
             skiaBitmap = SkiaBitmap().apply { allocPixels(info) }
             skiaImageInfo = info
-            pixelBuffer = ByteArray(safeW * safeH * 4)
-            tmpMat = Mat(safeH, safeW, CvType.CV_8UC4)
             if (outputRecycler == null) {
                 outputRecycler = MatRecycler(4)
             }
@@ -163,6 +161,7 @@ class OffscreenSkiaOpenCvViewport(
     }
 
     override fun setFpsMeterEnabled(enabled: Boolean) {
+        fpsMeterEnabled = enabled
         renderer.setFpsMeterEnabled(enabled)
     }
 
@@ -208,11 +207,8 @@ class OffscreenSkiaOpenCvViewport(
         synchronized(syncObj) {
             surface?.close()
             skiaBitmap?.close()
-            tmpMat?.release()
             surface = null
             skiaBitmap = null
-            tmpMat = null
-            pixelBuffer = null
             skiaImageInfo = null
         }
     }
@@ -234,8 +230,18 @@ class OffscreenSkiaOpenCvViewport(
 
     override fun post(mat: Mat, userContext: Any) {
         if (internalRenderingState != RenderingState.ACTIVE || mat.empty()) return
+        val postersSnapshot: List<MatPoster>
         synchronized(outputPosters) {
             if (outputPosters.isEmpty()) return
+            postersSnapshot = outputPosters.toList()
+        }
+
+        // Adaptive fast path: skip Skia rasterization & readback when no overlay/FPS meter needs rendering
+        if (renderHook == null && !fpsMeterEnabled) {
+            for (poster in postersSnapshot) {
+                poster.post(mat, userContext)
+            }
+            return
         }
 
         synchronized(renderLock) {
@@ -267,8 +273,6 @@ class OffscreenSkiaOpenCvViewport(
             val rasterSurface = surface ?: return
             val bmp = skiaBitmap ?: return
             val info = skiaImageInfo ?: return
-            val buf = pixelBuffer ?: return
-            val tmp = tmpMat ?: return
             val recycler = outputRecycler ?: return
 
             val canvas = Canvas(rasterSurface.canvas, rasterSurface.width, rasterSurface.height)
@@ -277,17 +281,13 @@ class OffscreenSkiaOpenCvViewport(
             renderer.render(mat, canvas, renderHook, userContext)
 
             if (rasterSurface.readPixels(bmp, 0, 0)) {
-                val read = bmp.readPixels(info, info.width * 4, 0, 0)
-                if (read != null) {
-                    val copyLen = minOf(read.size, buf.size)
-                    System.arraycopy(read, 0, buf, 0, copyLen)
-                } else {
-                    return
-                }
+                val read = bmp.readPixels(info, info.width * 4, 0, 0) ?: return
                 val outMat = recycler.takeMatOrNull() ?: return
                 try {
-                    tmp.put(0, 0, buf)
-                    Imgproc.cvtColor(tmp, outMat, Imgproc.COLOR_BGRA2RGBA)
+                    if (outMat.rows() != info.height || outMat.cols() != info.width || outMat.type() != CvType.CV_8UC4) {
+                        outMat.create(info.height, info.width, CvType.CV_8UC4)
+                    }
+                    outMat.put(0, 0, read)
                     for (poster in postersSnapshot) {
                         poster.post(outMat, userContext)
                     }
