@@ -72,7 +72,11 @@ class PluginProxyRoutes : ServerRoutes {
 
     override fun register(javalin: Javalin) {
         javalin.get("/plugin/{plugin}/{id}") { ctx ->
-            ctx.redirect("/plugin/${ctx.pathParam("plugin")}/${ctx.pathParam("id")}/")
+            if (!ctx.path().endsWith("/")) {
+                ctx.redirect("/plugin/${ctx.pathParam("plugin")}/${ctx.pathParam("id")}/")
+            } else {
+                handleHttpCallback(ctx, explicitSubpath = "")
+            }
         }
 
         javalin.ws("/plugin/{plugin}/{id}/ws") { ws ->
@@ -140,7 +144,7 @@ class PluginProxyRoutes : ServerRoutes {
         }
     }
 
-    private fun handleHttpCallback(ctx: Context) {
+    private fun handleHttpCallback(ctx: Context, explicitSubpath: String? = null) {
         val key = "${ctx.pathParam("plugin")}/${ctx.pathParam("id")}"
         val handler = proxies[key]?.target?.httpHandler
         if (handler == null) {
@@ -148,7 +152,7 @@ class PluginProxyRoutes : ServerRoutes {
             return
         }
 
-        val rawSubpath = ctx.pathParam("subpath").trimStart('/')
+        val rawSubpath = (explicitSubpath ?: ctx.pathParam("subpath")).trimStart('/')
         val path = "/$rawSubpath"
         val bodyBytes = when (ctx.method().name) {
             "POST", "PUT", "PATCH" -> ctx.bodyAsBytes()

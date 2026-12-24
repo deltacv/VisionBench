@@ -18,6 +18,10 @@ export default defineConfig({
 	server: {
 		proxy: {
 			'/api': 'http://localhost:5800',
+			'/plugin': {
+				target: 'http://localhost:5800',
+				ws: true
+			},
 			'/ws': {
 				target: 'ws://localhost:5800',
 				ws: true
