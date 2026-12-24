@@ -9,6 +9,9 @@ import com.github.serivesmejia.eocvsim.EOCVSim
 import com.github.serivesmejia.eocvsim.eocvSimEngineModule
 import com.github.serivesmejia.eocvsim.eocvSimHeadlessModule
 import com.github.serivesmejia.eocvsim.pipeline.PipelineSource
+import com.github.serivesmejia.eocvsim.util.ports.SuperAccessPrompter
+import com.github.serivesmejia.eocvsim.util.ports.WebProxyRegistry
+import org.deltacv.eocvsim.plugin.api.EOCVSimApi
 import org.koin.core.context.GlobalContext
 import org.koin.dsl.module
 import picocli.CommandLine
@@ -47,6 +50,9 @@ class VisionBenchServerCommand : Runnable {
     @CommandLine.Option(names = ["--no-overlay"], description = ["Disable Skia/Canvas overlays for lowest latency raw pipeline streaming"])
     var noOverlay: Boolean = false
 
+    @CommandLine.Option(names = ["--remote-only-superaccess"], description = ["Reject SuperAccess approval/pending requests coming from localhost (127.0.0.1 / ::1)"])
+    var remoteOnlySuperAccess: Boolean = false
+
     @CommandLine.Option(names = ["-w", "--workspace"], description = ["Workspace path to use during this run"])
     var workspacePath: String? = null
 
@@ -76,7 +82,8 @@ class VisionBenchServerCommand : Runnable {
             mjpegPort = mjpegPort,
             ntTeam = ntTeam,
             ntServer = ntServer,
-            initialOverlayEnabled = !noOverlay
+            initialOverlayEnabled = !noOverlay,
+            remoteOnlySuperAccess = remoteOnlySuperAccess
         )
 
         GlobalContext.startKoin {
@@ -86,6 +93,9 @@ class VisionBenchServerCommand : Runnable {
                 module {
                     single { parameters }
                     single { server }
+                    single<WebProxyRegistry> { server }
+                    single<SuperAccessPrompter> { SuperAccessPrompter.Http }
+                    single { EOCVSimApi.RuntimeMode.SERVER }
                 }
             )
         }

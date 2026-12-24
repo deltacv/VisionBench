@@ -19,6 +19,23 @@ import org.deltacv.eocvsim.plugin.EOCVSimPlugin
 abstract class EOCVSimApi(owner: EOCVSimPlugin) : Api(owner) {
 
     /**
+     * Host runtime mode indicating which UI/transport capabilities are available.
+     */
+    enum class RuntimeMode {
+        /** Desktop Swing/AWT UI is active ([visualizerApi] is available). */
+        DESKTOP,
+        /** Headless server with Web UI is active ([webProxyApi] is available). */
+        SERVER,
+        /** Pure headless CLI mode (neither [visualizerApi] nor [webProxyApi] is available). */
+        HEADLESS
+    }
+
+    /**
+     * Current host runtime mode.
+     */
+    abstract val runtimeMode: RuntimeMode
+
+    /**
      * Hook into the main application loop.
      */
     abstract val mainLoopHook: HookApi
@@ -52,5 +69,9 @@ abstract class EOCVSimApi(owner: EOCVSimPlugin) : Api(owner) {
      * API for managing and extending projects / workspaces.
      */
     abstract val workspaceApi: WorkspaceApi
-}
 
+    /**
+     * API for exposing plugin HTTP/WebSocket endpoints through the host server proxy.
+     */
+    abstract val webProxyApi: WebProxyApi
+}

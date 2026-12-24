@@ -12,6 +12,7 @@ import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.tuner.TunerManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import com.github.serivesmejia.eocvsim.util.ports.VisualizerApiProvider
+import com.github.serivesmejia.eocvsim.util.ports.WebProxyRegistry
 import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import org.deltacv.common.util.loggerForThis
 import org.deltacv.eocvsim.plugin.EOCVSimPlugin
@@ -21,6 +22,7 @@ import org.deltacv.eocvsim.plugin.api.InputSourceManagerApi
 import org.deltacv.eocvsim.plugin.api.PipelineManagerApi
 import org.deltacv.eocvsim.plugin.api.VariableTunerApi
 import org.deltacv.eocvsim.plugin.api.VisualizerApi
+import org.deltacv.eocvsim.plugin.api.WebProxyApi
 import org.deltacv.eocvsim.plugin.api.WorkspaceApi
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -35,8 +37,11 @@ class EOCVSimApiImpl(owner: EOCVSimPlugin) : EOCVSimApi(owner), KoinComponent {
     private val tunerManager: TunerManager by inject()
     private val configManager: ConfigManager by inject()
     private val workspaceManager: WorkspaceManager by inject()
+    private val hostRuntimeMode: RuntimeMode by inject()
 
     val internalEOCVSim: EOCVSim by inject()
+
+    override val runtimeMode: RuntimeMode by apiField { hostRuntimeMode }
 
     override val mainLoopHook by apiField { EventHandlerHookApiImpl(owner, onMainUpdate) }
 
@@ -52,6 +57,7 @@ class EOCVSimApiImpl(owner: EOCVSimPlugin) : EOCVSimApi(owner), KoinComponent {
     override val variableTunerApi: VariableTunerApi by apiField(VariableTunerApiImpl(owner, tunerManager))
     override val configApi: ConfigApi by apiField(ConfigApiImpl(owner, configManager))
     override val workspaceApi: WorkspaceApi by apiField { WorkspaceApiImpl(owner, workspaceManager) }
+    override val webProxyApi: WebProxyApi by apiField { WebProxyApiImpl(owner, getKoin().getOrNull<WebProxyRegistry>()) }
 
     override fun disableApi() {
         logger.info("API for {} says: \"ight, imma head out\"", ownerName)

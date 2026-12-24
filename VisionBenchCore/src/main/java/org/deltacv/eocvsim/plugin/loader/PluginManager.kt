@@ -56,8 +56,11 @@ class PluginManager : OrchestrableSubsystemBase(), KoinComponent {
     val logger by loggerForThis()
 
     val superAccessDaemonClient by lazy {
+        val prompter = getKoin().getOrNull<com.github.serivesmejia.eocvsim.util.ports.SuperAccessPrompter>()
+            ?: com.github.serivesmejia.eocvsim.util.ports.SuperAccessPrompter.None
         SuperAccessDaemonClient(
-            autoacceptOnTrusted = configManager.config.autoAcceptSuperAccessOnTrusted
+            autoacceptOnTrusted = configManager.config.autoAcceptSuperAccessOnTrusted,
+            prompter = prompter
         )
     }
 
@@ -286,6 +289,14 @@ class PluginManager : OrchestrableSubsystemBase(), KoinComponent {
     }
 
     fun hasSuperAccess(pluginFile: File) = superAccessDaemonClient.checkAccess(pluginFile)
+
+    val hasPendingSuperAccessRequest: Boolean get() = superAccessDaemonClient.hasActiveRequest
+    val superAccessDaemonHttpPort: Int? get() = superAccessDaemonClient.daemonHttpPort
+    val superAccessDaemonHttpToken: String? get() = superAccessDaemonClient.daemonHttpToken
+
+    fun setSuperAccessActivityListener(listener: (() -> Unit)?) {
+        superAccessDaemonClient.onRequestActivity = listener
+    }
 
     fun isPluginEnabledInConfig(loader: PluginLoader) = configManager.config.flags.getOrDefault(loader.hash(), true)!!
 

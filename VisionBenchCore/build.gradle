@@ -152,7 +152,7 @@ dependencies {
     testImplementation "io.kotest:kotest-assertions-core:$kotest_version"
 
     implementation "com.fasterxml.jackson.dataformat:jackson-dataformat-toml:$jackson_version"
-    implementation 'org.ow2.asm:asm:9.7'
+    implementation 'org.ow2.asm:asm:9.11.1'
 
     implementation('org.deltacv.visionloop:streaming:1.2.9') {
         transitive = false

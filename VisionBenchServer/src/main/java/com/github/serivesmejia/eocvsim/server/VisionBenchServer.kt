@@ -11,6 +11,7 @@ import com.github.serivesmejia.eocvsim.input.InputSourceManager
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.server.routes.ConfigRoutes
 import com.github.serivesmejia.eocvsim.server.routes.PipelineRoutes
+import com.github.serivesmejia.eocvsim.server.routes.PluginProxyRoutes
 import com.github.serivesmejia.eocvsim.server.routes.ServerRoutes
 import com.github.serivesmejia.eocvsim.server.routes.SourceRoutes
 import com.github.serivesmejia.eocvsim.server.routes.StreamRoutes
@@ -18,18 +19,28 @@ import com.github.serivesmejia.eocvsim.server.routes.TunerRoutes
 import com.github.serivesmejia.eocvsim.server.routes.WorkspaceRoutes
 import com.github.serivesmejia.eocvsim.tuner.TunerManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
+import com.github.serivesmejia.eocvsim.util.ports.WebProxyRegistry
 import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import io.javalin.Javalin
 import io.javalin.json.JavalinJackson
 import io.javalin.websocket.WsContext
 import org.deltacv.common.pipeline.PipelineStatisticsCalculator
 import org.deltacv.common.util.loggerForThis
+import org.deltacv.eocvsim.plugin.api.PluginProxyHandle
+import org.deltacv.eocvsim.plugin.api.PluginProxyTarget
+import org.deltacv.eocvsim.plugin.loader.PluginManager
 import org.deltacv.vision.external.OffscreenSkiaOpenCvViewport
 import org.deltacv.vision.external.PipelineRenderHook
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
 import org.openftc.easyopencv.OpenCvViewport
+import java.net.InetAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -40,8 +51,9 @@ class VisionBenchServer(
     private val mjpegPort: Int = 1181,
     private val ntTeam: Int? = null,
     private val ntServer: String? = null,
-    initialOverlayEnabled: Boolean = true
-) : KoinComponent, AutoCloseable {
+    initialOverlayEnabled: Boolean = true,
+    private val remoteOnlySuperAccess: Boolean = false
+) : KoinComponent, AutoCloseable, WebProxyRegistry {
 
     private val logger by loggerForThis()
 
@@ -49,12 +61,16 @@ class VisionBenchServer(
     private val inputSourceManager: InputSourceManager by inject()
     private val tunerManager: TunerManager by inject()
     private val workspaceManager: WorkspaceManager by inject()
+    private val pluginManager: PluginManager by inject()
     private val stats: PipelineStatisticsCalculator by inject()
     private val viewport: OpenCvViewport by inject()
     private val onInitFinished: EventHandler by inject(named("onInitFinished"))
 
     private val mapper = ObjectMapper()
     private val wsClients = CopyOnWriteArrayList<WsContext>()
+    private val proxyHttpClient = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(3))
+        .build()
 
     private var app: Javalin? = null
     private var matPoster: ServerMatPoster? = null
@@ -68,12 +84,14 @@ class VisionBenchServer(
     private val tunerRoutes = TunerRoutes(mapper)
     private val configRoutes = ConfigRoutes(mapper, ::broadcastEvent)
     private val workspaceRoutes = WorkspaceRoutes(mapper, ::broadcastEvent)
+    private val pluginProxyRoutes = PluginProxyRoutes()
     private val routeGroups: List<ServerRoutes> = listOf(
         PipelineRoutes(mapper, ::buildStatusSnapshot),
         sourceRoutes,
         tunerRoutes,
         configRoutes,
         workspaceRoutes,
+        pluginProxyRoutes,
         StreamRoutes(
             mapper = mapper,
             getOverlayEnabled = { overlayEnabled },
@@ -95,8 +113,13 @@ class VisionBenchServer(
         }
 
         routeGroups.forEach { it.register(javalin) }
+        registerSuperAccessProxyRoutes(javalin)
         registerWebSocket(javalin)
         subscribeEngineEvents()
+
+        pluginManager.setSuperAccessActivityListener {
+            broadcastEvent("superAccessCheckPending", emptyMap<String, Any>())
+        }
 
         onInitFinished {
             val poster = ServerMatPoster(port = mjpegPort)
@@ -110,12 +133,12 @@ class VisionBenchServer(
             applyOverlayMode(overlayEnabled)
 
             ntBridge = NetworkTablesBridge(teamNumber = ntTeam, serverAddress = ntServer).also { it.start() }
-
-            javalin.start(httpPort)
-            logger.info("VisionBenchServer HTTP/WS listening on port {} (MJPEG on port {}, overlay={})", httpPort, mjpegPort, overlayEnabled)
+            logger.info("VisionBenchServer engine ready (MJPEG on port {}, overlay={})", mjpegPort, overlayEnabled)
         }
 
         app = javalin
+        javalin.start(httpPort)
+        logger.info("VisionBenchServer HTTP/WS listening on port {}", httpPort)
     }
 
     fun applyOverlayMode(enabled: Boolean) {
@@ -149,7 +172,8 @@ class VisionBenchServer(
                             "type" to "snapshot",
                             "status" to buildStatusSnapshot(),
                             "tunables" to tunerRoutes.buildTunablesPayload(),
-                            "workspace" to workspaceRoutes.buildWorkspacePayload()
+                            "workspace" to workspaceRoutes.buildWorkspacePayload(),
+                            "superAccessPending" to pluginManager.hasPendingSuperAccessRequest
                         )
                     )
                 )
@@ -230,7 +254,85 @@ class VisionBenchServer(
         "overheadMs" to stats.avgOverheadTime
     )
 
+    private fun isSuperAccessClientAllowed(ctx: io.javalin.http.Context): Boolean {
+        if (remoteOnlySuperAccess) {
+            val isLoopback = runCatching { InetAddress.getByName(ctx.ip()).isLoopbackAddress }.getOrDefault(false)
+            if (isLoopback) return false
+        }
+        val origin = ctx.header("Origin")?.trim()
+        if (!origin.isNullOrEmpty()) {
+            val originHost = runCatching { URI.create(origin).host }.getOrNull()
+            val reqHost = ctx.host()?.substringBefore(':')?.trim()
+            if (originHost == null || reqHost == null || !originHost.equals(reqHost, ignoreCase = true)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun registerSuperAccessProxyRoutes(javalin: Javalin) {
+        javalin.get("/api/superaccess/pending") { ctx ->
+            if (!isSuperAccessClientAllowed(ctx)) {
+                ctx.status(403).json(mapOf("error" to "SuperAccess access denied for this origin/client"))
+                return@get
+            }
+            val port = pluginManager.superAccessDaemonHttpPort
+            if (port == null) {
+                ctx.contentType("application/json").result("[]")
+                return@get
+            }
+            val reqBuilder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/pending"))
+                .timeout(Duration.ofSeconds(5))
+                .GET()
+            pluginManager.superAccessDaemonHttpToken?.let { token ->
+                reqBuilder.header("Authorization", "Bearer $token")
+            }
+            val resp = runCatching { proxyHttpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString()) }.getOrNull()
+            if (resp == null) {
+                ctx.contentType("application/json").result("[]")
+            } else {
+                ctx.status(resp.statusCode()).contentType("application/json").result(resp.body())
+            }
+        }
+
+        javalin.post("/api/superaccess/respond") { ctx ->
+            if (!isSuperAccessClientAllowed(ctx)) {
+                ctx.status(403).json(mapOf("error" to "SuperAccess access denied for this origin/client"))
+                return@post
+            }
+            val port = pluginManager.superAccessDaemonHttpPort
+            if (port == null) {
+                ctx.status(503).json(mapOf("error" to "SuperAccessDaemon HTTP endpoint is not active"))
+                return@post
+            }
+            val reqBuilder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/respond"))
+                .timeout(Duration.ofSeconds(5))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(ctx.body()))
+            pluginManager.superAccessDaemonHttpToken?.let { token ->
+                reqBuilder.header("Authorization", "Bearer $token")
+            }
+            val resp = runCatching { proxyHttpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString()) }.getOrNull()
+            if (resp == null) {
+                ctx.status(502).json(mapOf("error" to "Failed to reach SuperAccessDaemon"))
+            } else {
+                if (resp.statusCode() in 200..299) {
+                    broadcastEvent("superAccessCheckPending", emptyMap<String, Any>())
+                }
+                ctx.status(resp.statusCode()).contentType("application/json").result(resp.body())
+            }
+        }
+    }
+
+    override fun register(pluginId: String, target: PluginProxyTarget): PluginProxyHandle =
+        pluginProxyRoutes.registerTarget(pluginId, target)
+
+    override fun unregisterAll(pluginId: String) {
+        pluginProxyRoutes.unregisterAll(pluginId)
+    }
+
     override fun close() {
+        pluginManager.setSuperAccessActivityListener(null)
         runCatching { app?.stop() }
         runCatching { ntBridge?.close() }
         runCatching { matPoster?.close() }

@@ -143,3 +143,11 @@ export interface WorkspaceData {
 	templates: WorkspaceTemplateInfo[];
 	actions: WorkspaceActionInfo[];
 }
+
+export interface SuperAccessPromptInfo {
+	id: number;
+	pluginName: string;
+	reason: string;
+	untrusted: boolean;
+	authorityName: string | null;
+}

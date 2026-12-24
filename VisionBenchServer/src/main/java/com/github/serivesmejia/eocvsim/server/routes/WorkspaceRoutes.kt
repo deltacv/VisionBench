@@ -273,7 +273,7 @@ class WorkspaceRoutes(
                 return@post
             }
 
-            ctx.json(mapOf("ok" to true, "message" to result.message))
+            ctx.json(mapOf("ok" to true, "message" to result.message, "openUrl" to result.openUrl))
         }
 
         javalin.post("/api/workspace/build") { ctx ->

@@ -11,7 +11,9 @@ import com.github.serivesmejia.eocvsim.util.serialization.JacksonJsonSupport
 import org.deltacv.common.util.loggerForThis
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.github.serivesmejia.eocvsim.util.ports.SuperAccessInteractivePrompter
-import com.github.serivesmejia.eocvsim.util.ports.SuperAccessPolicy
+import com.github.serivesmejia.eocvsim.util.ports.SuperAccessPrompter
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
 import org.deltacv.common.util.serialization.Toml
 import org.deltacv.eocvsim.plugin.loader.PluginInfo
 import org.deltacv.eocvsim.plugin.loader.PluginManager
@@ -24,11 +26,12 @@ import org.java_websocket.client.WebSocketClient
 import org.java_websocket.handshake.ServerHandshake
 import java.io.File
 import java.lang.Exception
+import java.net.InetSocketAddress
 import java.net.URI
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.locks.ReentrantLock
-import java.util.ServiceLoader
 import java.util.zip.ZipFile
 import kotlin.concurrent.withLock
 import kotlin.system.exitProcess
@@ -54,7 +57,17 @@ object SuperAccessDaemon {
     sealed class SuperAccessResponse(val id: Int) {
         class Success(id: Int) : SuperAccessResponse(id)
         class Failure(id: Int) : SuperAccessResponse(id)
+        class HttpServerReady(val httpPort: Int) : SuperAccessResponse(-1)
     }
+
+    private data class PendingHttpPrompt(
+        val id: Int,
+        val pluginName: String,
+        val reason: String,
+        val untrusted: Boolean,
+        val authorityName: String?,
+        val callback: (Boolean) -> Unit
+    )
 
     val SUPERACCESS_FILE = PluginManager.PLUGIN_CACHING_FOLDER + File.separator + "superaccess.txt"
 
@@ -64,17 +77,13 @@ object SuperAccessDaemon {
     @JvmStatic
     fun main(args: Array<String>) {
         if(args.size < 2) {
-            logger.error("Usage: <port> <autoAcceptOnTrusted (true/false)>")
+            logger.error("Usage: <port> <autoAcceptOnTrusted (true/false)> [prompterArgs...]")
             exitProcess(-1)
-        }
-        if(args.size > 2) {
-            logger.warn("Ignoring extra arguments.")
         }
 
         val isHeadless = java.awt.GraphicsEnvironment.isHeadless()
-        val policy = args.getOrNull(2)?.let {
-            runCatching { SuperAccessPolicy.valueOf(it.uppercase()) }.getOrNull()
-        } ?: if (isHeadless) SuperAccessPolicy.DENY else SuperAccessPolicy.INTERACTIVE
+        val prompter = SuperAccessPrompter.fromDaemonArgs(args.drop(2))
+        val httpToken = args.drop(2 + prompter.toDaemonArgs().size).firstOrNull()?.takeIf { it.isNotBlank() }
 
         if (!isHeadless) {
             System.setProperty("sun.java2d.d3d", "false")
@@ -87,21 +96,135 @@ object SuperAccessDaemon {
         WsClient(
             args[0].toIntOrNull() ?: throw IllegalArgumentException("Port is not a valid int"),
             args[1].toBoolean(),
-            policy
+            prompter,
+            httpToken
         ).connect()
     }
 
     class WsClient(
         port: Int,
         val autoacceptTrusted: Boolean,
-        val policy: SuperAccessPolicy = SuperAccessPolicy.INTERACTIVE
+        val prompter: SuperAccessPrompter = SuperAccessPrompter.None,
+        val httpToken: String? = null
     ) : WebSocketClient(URI("ws://localhost:$port")) {
 
         private val executor = Executors.newFixedThreadPool(4)
+        private val pendingHttpPrompts = ConcurrentHashMap<Int, PendingHttpPrompt>()
+        private val swingPrompter: SuperAccessInteractivePrompter? = (prompter as? SuperAccessPrompter.Interactive)?.let { interactive ->
+            runCatching {
+                Class.forName(interactive.className).getDeclaredConstructor().newInstance() as SuperAccessInteractivePrompter
+            }.onFailure {
+                logger.error("Failed to instantiate prompter class '${interactive.className}'", it)
+            }.getOrNull()
+        }
+
+        private var httpServer: HttpServer? = null
+        private var boundHttpPort: Int? = null
+
+        init {
+            if (prompter is SuperAccessPrompter.Http) {
+                startIsolatedHttpPromptServer()
+            }
+        }
+
+        private fun startIsolatedHttpPromptServer() {
+            val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            srv.executor = Executors.newFixedThreadPool(2)
+            boundHttpPort = srv.address.port
+
+            srv.createContext("/pending") { exchange ->
+                addCors(exchange)
+                if (exchange.requestMethod.equals("OPTIONS", ignoreCase = true)) {
+                    exchange.sendResponseHeaders(204, -1)
+                    exchange.close()
+                    return@createContext
+                }
+                if (!isAuthorized(exchange)) {
+                    sendJson(exchange, 401, """{"error":"Unauthorized"}""")
+                    return@createContext
+                }
+                val list = pendingHttpPrompts.values.map {
+                    mapOf(
+                        "id" to it.id,
+                        "pluginName" to it.pluginName,
+                        "reason" to it.reason,
+                        "untrusted" to it.untrusted,
+                        "authorityName" to it.authorityName
+                    )
+                }
+                sendJson(exchange, 200, mapper.writeValueAsString(list))
+            }
+
+            srv.createContext("/respond") { exchange ->
+                addCors(exchange)
+                if (exchange.requestMethod.equals("OPTIONS", ignoreCase = true)) {
+                    exchange.sendResponseHeaders(204, -1)
+                    exchange.close()
+                    return@createContext
+                }
+                if (!isAuthorized(exchange)) {
+                    sendJson(exchange, 401, """{"error":"Unauthorized"}""")
+                    return@createContext
+                }
+                if (!exchange.requestMethod.equals("POST", ignoreCase = true)) {
+                    sendJson(exchange, 405, """{"error":"Method not allowed"}""")
+                    return@createContext
+                }
+
+                val bodyBytes = exchange.requestBody.readAllBytes()
+                val tree = runCatching { mapper.readTree(bodyBytes) }.getOrNull()
+                val id = tree?.get("id")?.asInt()
+                val granted = tree?.get("granted")?.asBoolean()
+                if (id == null || granted == null) {
+                    sendJson(exchange, 400, """{"error":"Missing 'id' or 'granted'"}""")
+                    return@createContext
+                }
+
+                val pending = pendingHttpPrompts.remove(id)
+                if (pending == null) {
+                    sendJson(exchange, 404, """{"error":"Prompt not found"}""")
+                    return@createContext
+                }
+
+                pending.callback(granted)
+                sendJson(exchange, 200, mapper.writeValueAsString(mapOf("ok" to true, "id" to id, "granted" to granted)))
+            }
+
+            srv.start()
+            httpServer = srv
+            logger.info("SuperAccessDaemon isolated HTTP prompt server listening on 127.0.0.1:${srv.address.port}")
+        }
+
+        private fun isAuthorized(exchange: HttpExchange): Boolean {
+            val expected = httpToken ?: return true
+            val authHeader = exchange.requestHeaders.getFirst("Authorization") ?: return false
+            if (!authHeader.startsWith("Bearer ")) return false
+            val provided = authHeader.removePrefix("Bearer ").trim()
+            return java.security.MessageDigest.isEqual(
+                expected.toByteArray(StandardCharsets.UTF_8),
+                provided.toByteArray(StandardCharsets.UTF_8)
+            )
+        }
+
+        private fun addCors(exchange: HttpExchange) {
+            exchange.responseHeaders.set("Access-Control-Allow-Origin", "*")
+            exchange.responseHeaders.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            exchange.responseHeaders.set("Access-Control-Allow-Headers", "Content-Type")
+        }
+
+        private fun sendJson(exchange: HttpExchange, status: Int, json: String) {
+            val bytes = json.toByteArray(StandardCharsets.UTF_8)
+            exchange.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
 
         override fun onOpen(p0: ServerHandshake?) {
             logger.info("SuperAccessDaemon connection opened.")
             logger.info("Autoaccept on trusted: $autoacceptTrusted")
+            boundHttpPort?.let { port ->
+                send(mapper.writeValueAsString(SuperAccessResponse.HttpServerReady(port)))
+            }
         }
 
         override fun onMessage(msg: String) {
@@ -198,35 +321,34 @@ object SuperAccessDaemon {
 
             warning += "</html>"
 
-            if(validAuthority != null && (autoacceptTrusted || policy == SuperAccessPolicy.TRUSTED)) {
+            if(validAuthority != null && autoacceptTrusted) {
                 grant()
                 logger.info("Granted automatic SuperAccess to $name. The plugin has been signed by ${validAuthority.name}")
                 return
             }
 
-            when (policy) {
-                SuperAccessPolicy.ALLOW_ALL -> {
-                    grant()
-                    logger.warn("Granted SuperAccess to $name under ALLOW_ALL policy")
-                }
-                SuperAccessPolicy.DENY, SuperAccessPolicy.TRUSTED -> {
-                    logger.warn("Denied SuperAccess to $name under $policy policy (hash=${pluginFile.fileHash()})")
-                    accessDenied(message.id, message.pluginPath)
-                }
-                SuperAccessPolicy.INTERACTIVE -> {
-                    val prompter = ServiceLoader.load(SuperAccessInteractivePrompter::class.java).firstOrNull()
-                    if (prompter == null) {
-                        logger.warn("No SuperAccessInteractivePrompter found on classpath; denying SuperAccess to $name")
-                        accessDenied(message.id, message.pluginPath)
-                    } else {
-                        prompter.prompt(name, warning, validAuthority == null) { granted ->
-                            if (granted) {
-                                grant()
-                            } else {
-                                accessDenied(message.id, message.pluginPath)
-                            }
-                        }
+            when {
+                swingPrompter != null -> {
+                    swingPrompter.prompt(name, warning, validAuthority == null) { granted ->
+                        if (granted) grant() else accessDenied(message.id, message.pluginPath)
                     }
+                }
+                prompter is SuperAccessPrompter.Http -> {
+                    logger.info("Awaiting SuperAccess decision for $name on isolated daemon HTTP port $boundHttpPort")
+                    pendingHttpPrompts[message.id] = PendingHttpPrompt(
+                        id = message.id,
+                        pluginName = name,
+                        reason = reason,
+                        untrusted = validAuthority == null,
+                        authorityName = validAuthority?.name,
+                        callback = { granted ->
+                            if (granted) grant() else accessDenied(message.id, message.pluginPath)
+                        }
+                    )
+                }
+                else -> {
+                    logger.warn("No SuperAccess prompter configured ($prompter); denying SuperAccess to $name")
+                    accessDenied(message.id, message.pluginPath)
                 }
             }
         }

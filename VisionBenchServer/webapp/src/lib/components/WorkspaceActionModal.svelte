@@ -5,7 +5,7 @@
 		action: WorkspaceActionInfo | null;
 		endpoint?: string;
 		onClose: () => void;
-		onCompleted?: (message?: string | null) => void;
+		onCompleted?: (message?: string | null, openUrl?: string | null) => void;
 	}
 
 	let { action, endpoint = '/api/workspace/action', onClose, onCompleted }: Props = $props();
@@ -69,7 +69,7 @@
 				error = data.error ?? 'Action failed';
 				return;
 			}
-			onCompleted?.(data.message ?? null);
+			onCompleted?.(data.message ?? null, data.openUrl ?? null);
 			onClose();
 		} finally {
 			busy = false;

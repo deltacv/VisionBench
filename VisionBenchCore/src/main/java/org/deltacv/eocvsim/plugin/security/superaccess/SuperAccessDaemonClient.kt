@@ -6,6 +6,7 @@
 package org.deltacv.eocvsim.plugin.security.superaccess
 
 import com.github.serivesmejia.eocvsim.util.JavaProcess
+import com.github.serivesmejia.eocvsim.util.ports.SuperAccessPrompter
 import com.github.serivesmejia.eocvsim.util.serialization.JacksonJsonSupport
 import org.deltacv.common.util.loggerForThis
 import org.java_websocket.WebSocket
@@ -32,7 +33,8 @@ private data class AccessCache(
 
 class SuperAccessDaemonClient(
     val cacheTTLMillis: Long = 3_000,
-    val autoacceptOnTrusted: Boolean
+    val autoacceptOnTrusted: Boolean,
+    val prompter: SuperAccessPrompter = SuperAccessPrompter.None
 ) {
 
     val logger by loggerForThis()
@@ -46,7 +48,22 @@ class SuperAccessDaemonClient(
 
     // create a new WebSocket server
     private var server: WsServer? = null
-    
+
+    private val activeRequestCount = java.util.concurrent.atomic.AtomicInteger(0)
+    val hasActiveRequest: Boolean get() = activeRequestCount.get() > 0
+
+    @Volatile
+    var daemonHttpPort: Int? = null
+        private set
+
+    val daemonHttpToken: String? = if (prompter is SuperAccessPrompter.Http) {
+        ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+            .let { java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
+    } else null
+
+    @Volatile
+    var onRequestActivity: (() -> Unit)? = null
+
     private var isInitialized = false
 
     fun initIfNeeded() {
@@ -57,7 +74,9 @@ class SuperAccessDaemonClient(
             try {
                 if (isInitialized) return@runBlocking
 
-                server = WsServer(startLock, startCondition, autoacceptOnTrusted)
+                server = WsServer(startLock, startCondition, autoacceptOnTrusted, prompter, daemonHttpToken) { port ->
+                    daemonHttpPort = port
+                }
                 server!!.start()
 
                 startLock.withLock {
@@ -80,9 +99,12 @@ class SuperAccessDaemonClient(
             return
         }
 
+        activeRequestCount.incrementAndGet()
         server!!.broadcast(JacksonJsonSupport.ipcMapper.writeValueAsString(request))
+        onRequestActivity?.invoke()
 
         server!!.addResponseReceiver(request.id) { response ->
+            activeRequestCount.decrementAndGet()
             val result = when (response) {
                 is SuperAccessDaemon.SuperAccessResponse.Success -> {
                     onResponse(true)
@@ -93,6 +115,8 @@ class SuperAccessDaemonClient(
                     onResponse(false)
                     false
                 }
+
+                is SuperAccessDaemon.SuperAccessResponse.HttpServerReady -> false
             }
 
             synchronized(cacheLock) {
@@ -154,7 +178,10 @@ class SuperAccessDaemonClient(
     private class WsServer(
         val startLock: ReentrantLock,
         val startCondition: Condition,
-        val autoacceptOnTrusted: Boolean
+        val autoacceptOnTrusted: Boolean,
+        val prompter: SuperAccessPrompter,
+        val daemonHttpToken: String?,
+        val onHttpServerReady: (Int) -> Unit
     ) : WebSocketServer(InetSocketAddress("127.0.0.1", 0)) {
         // create an executor with 1 thread
         private val executor = Executors.newSingleThreadExecutor()
@@ -204,6 +231,11 @@ class SuperAccessDaemonClient(
         override fun onMessage(ws: WebSocket, msg: String) {
             val response = JacksonJsonSupport.ipcMapper.readValue(msg, SuperAccessDaemon.SuperAccessResponse::class.java)
 
+            if (response is SuperAccessDaemon.SuperAccessResponse.HttpServerReady) {
+                onHttpServerReady(response.httpPort)
+                return
+            }
+
             synchronized(responseReceiverLock) {
                 for ((condition, receiver) in responseReceiver.toMap()) {
                     if (condition(response)) {
@@ -224,11 +256,18 @@ class SuperAccessDaemonClient(
                 executor.submit {
                     logger.info("Starting SuperAccessDaemon on port $port")
 
+                    val daemonArgs = buildList {
+                        add(port.toString())
+                        add(autoacceptOnTrusted.toString())
+                        addAll(prompter.toDaemonArgs())
+                        if (daemonHttpToken != null) add(daemonHttpToken)
+                    }
+
                     val exitCode = JavaProcess.exec(
                         SuperAccessDaemon::class.java,
                         JavaProcess.SLF4JIOReceiver(logger),
                         listOf("-Dlog4j.configurationFile=log4j2_nofile.xml"),
-                        listOf(port.toString(), autoacceptOnTrusted.toString())
+                        daemonArgs
                     )
 
                     if(processRestarts == 6) {

@@ -6,6 +6,7 @@
 		PipelineInfo,
 		SourceItemInfo,
 		Status,
+		SuperAccessPromptInfo,
 		TunableFieldInfo,
 		WorkspaceActionInfo,
 		WorkspaceData
@@ -14,6 +15,7 @@
 	import StreamViewport from '../lib/components/StreamViewport.svelte';
 	import ProjectsModal from '../lib/components/ProjectsModal.svelte';
 	import WorkspaceActionModal from '../lib/components/WorkspaceActionModal.svelte';
+	import SuperAccessModal from '../lib/components/SuperAccessModal.svelte';
 
 	let status = $state<Status | null>(null);
 	let pipelines = $state<PipelineInfo[]>([]);
@@ -64,8 +66,10 @@
 	let projectBusy = $state(false);
 	let showPipelineNewMenu = $state(false);
 	let activeWorkspaceAction = $state<WorkspaceActionInfo | null>(null);
+	let activeActionEndpoint = $state('/api/workspace/action');
 	let actionToast = $state<{ message: string; ok: boolean } | null>(null);
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
+	let pendingSuperAccessPrompts = $state<SuperAccessPromptInfo[]>([]);
 
 	function showActionToast(message: string, ok = true) {
 		if (toastTimer) clearTimeout(toastTimer);
@@ -238,6 +242,9 @@
 					if (msg.workspace) {
 						workspace = msg.workspace;
 					}
+					if (msg.superAccessPending) {
+						pollSuperAccessDaemon();
+					}
 					break;
 				case 'status':
 					status = msg.data;
@@ -266,6 +273,9 @@
 					break;
 				case 'workspaceUpdated':
 					workspace = msg.data ?? null;
+					break;
+				case 'superAccessCheckPending':
+					pollSuperAccessDaemon();
 					break;
 				case 'tunablesUpdated':
 					tunables = msg.data.fields ?? [];
@@ -520,9 +530,38 @@
 		}
 	}
 
+	async function pollSuperAccessDaemon() {
+		try {
+			const res = await fetch('/api/superaccess/pending');
+			if (res.ok) {
+				pendingSuperAccessPrompts = await res.json();
+			}
+		} catch {
+			// Ignore transient errors
+		}
+	}
+
+	async function respondToSuperAccess(id: number, granted: boolean) {
+		const res = await fetch('/api/superaccess/respond', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ id, granted })
+		});
+		if (res.ok) {
+			pendingSuperAccessPrompts = pendingSuperAccessPrompts.filter((p) => p.id !== id);
+		}
+	}
+
+	function handleActionOpenUrl(openUrl?: string | null) {
+		if (openUrl) {
+			window.open(openUrl, '_blank', 'noopener');
+		}
+	}
+
 	async function triggerWorkspaceAction(act: WorkspaceActionInfo) {
 		showPipelineNewMenu = false;
 		if ((act.fields?.length ?? 0) > 0 || Boolean(act.confirmMessage)) {
+			activeActionEndpoint = '/api/workspace/action';
 			activeWorkspaceAction = act;
 			return;
 		}
@@ -534,8 +573,40 @@
 		const data = await res.json().catch(() => ({}));
 		if (!res.ok) {
 			showActionToast(data.error ?? 'Action failed', false);
-		} else if (data.message) {
-			showActionToast(data.message, true);
+		} else {
+			if (data.message) showActionToast(data.message, true);
+			handleActionOpenUrl(data.openUrl);
+		}
+	}
+
+	async function triggerPipelineAction(p: PipelineInfo) {
+		const act = p.action;
+		if (!act) return;
+		if ((act.fields?.length ?? 0) > 0 || Boolean(act.confirmMessage)) {
+			activeActionEndpoint = '/api/pipelines/action';
+			activeWorkspaceAction = {
+				id: String(p.index),
+				title: `${act.label} — ${p.name}`,
+				description: act.tooltip ?? '',
+				owner: p.source,
+				submitLabel: act.submitLabel ?? act.label,
+				confirmMessage: act.confirmMessage ?? null,
+				destructive: Boolean(act.destructive),
+				fields: act.fields ?? []
+			};
+			return;
+		}
+		const res = await fetch('/api/pipelines/action', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ id: String(p.index), inputs: {} })
+		});
+		const data = await res.json().catch(() => ({}));
+		if (!res.ok) {
+			showActionToast(data.error ?? 'Pipeline action failed', false);
+		} else {
+			if (data.message) showActionToast(data.message, true);
+			handleActionOpenUrl(data.openUrl);
 		}
 	}
 
@@ -729,23 +800,40 @@
 						<div class="flex flex-col gap-1.5 overflow-y-auto max-h-[46vh] pr-1">
 							{#each filteredPipelines as p}
 								{@const isActive = p.index === status?.activePipelineIndex}
-								<button
-									onclick={() => selectPipeline(p.index)}
-									class="w-full text-left rounded-lg border px-3 py-2 transition cursor-pointer flex items-center justify-between gap-2 {isActive
+								<div
+									class="w-full rounded-lg border transition flex items-center justify-between gap-2 px-3 py-2 {isActive
 										? 'border-sky-500 bg-sky-500/15 text-white'
 										: 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-800/70'}"
 								>
-									<span class="text-sm font-medium truncate">{p.name}</span>
-									<span
-										class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono {p.source === 'CLASSPATH'
-											? 'bg-zinc-800 text-zinc-400'
-											: p.source === 'PLUGIN'
-												? 'bg-sky-500/20 text-sky-300'
-												: 'bg-indigo-500/20 text-indigo-300'}"
+									<button
+										type="button"
+										onclick={() => selectPipeline(p.index)}
+										class="flex-1 min-w-0 text-left cursor-pointer flex items-center justify-between gap-2"
 									>
-										{p.source === 'CLASSPATH' ? 'CORE' : p.source === 'PLUGIN' ? 'PLUGIN' : 'JAVA'}
-									</span>
-								</button>
+										<span class="text-sm font-medium truncate">{p.name}</span>
+										<span
+											class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono {p.source === 'CLASSPATH'
+												? 'bg-zinc-800 text-zinc-400'
+												: p.source === 'PLUGIN'
+													? 'bg-sky-500/20 text-sky-300'
+													: 'bg-indigo-500/20 text-indigo-300'}"
+										>
+											{p.source === 'CLASSPATH' ? 'CORE' : p.source === 'PLUGIN' ? 'PLUGIN' : 'JAVA'}
+										</span>
+									</button>
+									{#if p.action}
+										<button
+											type="button"
+											title={p.action.tooltip ?? p.action.label}
+											onclick={() => triggerPipelineAction(p)}
+											class="shrink-0 rounded-md border px-2 py-1 text-[11px] font-medium transition cursor-pointer {p.action.destructive
+												? 'border-rose-700/60 bg-rose-950/50 text-rose-200 hover:bg-rose-900/60'
+												: 'border-sky-700/60 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60'}"
+										>
+											{p.action.label}
+										</button>
+									{/if}
+								</div>
 							{/each}
 						</div>
 					</div>
@@ -1295,10 +1383,17 @@
 
 	<WorkspaceActionModal
 		action={activeWorkspaceAction}
+		endpoint={activeActionEndpoint}
 		onClose={() => (activeWorkspaceAction = null)}
-		onCompleted={(msg) => {
+		onCompleted={(msg, openUrl) => {
 			if (msg) showActionToast(msg, true);
+			handleActionOpenUrl(openUrl);
 		}}
+	/>
+
+	<SuperAccessModal
+		prompt={pendingSuperAccessPrompts[0] ?? null}
+		onRespond={respondToSuperAccess}
 	/>
 
 	{#if actionToast}

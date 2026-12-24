@@ -23,6 +23,7 @@ import com.github.serivesmejia.eocvsim.util.ports.HeadlessCrashReporter
 import com.github.serivesmejia.eocvsim.util.ports.HeadlessPluginOutputHandler
 import com.github.serivesmejia.eocvsim.util.ports.HeadlessStartupHooks
 import com.github.serivesmejia.eocvsim.util.ports.StartupHooks
+import org.deltacv.eocvsim.plugin.api.EOCVSimApi
 import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,7 @@ val eocvSimHeadlessModule = module {
     single<PluginOutputHandler> { HeadlessPluginOutputHandler() }
     single<CrashReporter> { HeadlessCrashReporter() }
     single<StartupHooks> { HeadlessStartupHooks() }
+    single { EOCVSimApi.RuntimeMode.HEADLESS }
 }
 
 fun <T : Orchestrable> KoinDefinition<out T>.bindOrchestrable() = this bind Orchestrable::class

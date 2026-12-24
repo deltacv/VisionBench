@@ -228,7 +228,8 @@ class WorkspaceActionInputs(
 data class WorkspaceActionResult(
     val success: Boolean = true,
     val message: String? = null,
-    val refreshWorkspace: Boolean = true
+    val refreshWorkspace: Boolean = true,
+    val openUrl: String? = null
 )
 
 /**

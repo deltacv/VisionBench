@@ -140,7 +140,7 @@ class PipelineRoutes(
                 return@post
             }
 
-            ctx.json(mapOf("ok" to true, "message" to result.message))
+            ctx.json(mapOf("ok" to true, "message" to result.message, "openUrl" to result.openUrl))
         }
     }
 }
