@@ -96,7 +96,7 @@ dependencies {
     api(platform("io.insert-koin:koin-bom:$koin_version"))
     api("io.insert-koin:koin-core")
 
-    implementation "org.eclipse.jdt:ecj:3.21.0"
+    api "org.eclipse.jdt:ecj:3.21.0"
 
     // WPILib OpenCV replaces openpnp
     api wpilibTools.deps.wpilibOpenCvJava(opencvVersion)

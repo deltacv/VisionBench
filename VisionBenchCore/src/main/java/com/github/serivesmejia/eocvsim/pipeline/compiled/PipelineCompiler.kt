@@ -24,7 +24,7 @@ class PipelineCompiler(
         val logger by loggerFor(PipelineCompiler::class)
 
         val IS_USABLE by lazy {
-            val usable = COMPILER != null
+            val usable = true
 
             // Send a warning message to console
             // will only be sent once (that's why it's done here)
@@ -47,7 +47,7 @@ class PipelineCompiler(
     val latestDiagnostic: String
         get() {
             val diagnostic = StringBuilder()
-            diagnostic.appendLine("Using the ${COMPILER!!.name} compiler").appendLine()
+            diagnostic.appendLine("Using the ${COMPILER.name} compiler").appendLine()
             for((_, builder) in diagnosticBuilders) {
                 diagnostic.appendLine(builder)
                 diagnostic.appendLine("")
@@ -69,7 +69,7 @@ class PipelineCompiler(
     constructor(inputPath: File) : this(inputPath, SysUtil.filesUnder(inputPath, ".java"))
 
     fun compile(outputJar: File): PipelineCompileResult {
-        val javac = COMPILER!!.javaCompiler
+        val javac = COMPILER.javaCompiler
         
         val fileManager = PipelineStandardFileManager(javac.getStandardFileManager(this, Locale.getDefault(), Charset.defaultCharset()))
         fileManager.sourcePath = Collections.singleton(sourcesInputPath)

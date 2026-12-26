@@ -6,6 +6,8 @@
 		workspace: WorkspaceData | null;
 		wsConnected: boolean;
 		fpsSparklinePoints: string;
+		mainView: 'stream' | 'split' | 'code';
+		onChangeView: (view: 'stream' | 'split' | 'code') => void;
 		onOpenProjects: () => void;
 		onOpenSettings: () => void;
 	}
@@ -15,6 +17,8 @@
 		workspace,
 		wsConnected,
 		fpsSparklinePoints,
+		mainView,
+		onChangeView,
 		onOpenProjects,
 		onOpenSettings
 	}: Props = $props();
@@ -57,6 +61,24 @@
 			<span class="truncate">{workspace?.name ?? 'Scratchpad'}</span>
 			<span class="text-[10px] text-zinc-400 shrink-0">▾</span>
 		</button>
+
+		<div class="inline-flex rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5 text-xs font-medium">
+			{#each [
+				{ id: 'stream', label: 'Stream' },
+				{ id: 'split', label: 'Split' },
+				{ id: 'code', label: 'Code' }
+			] as item (item.id)}
+				<button
+					type="button"
+					onclick={() => onChangeView(item.id as 'stream' | 'split' | 'code')}
+					class="rounded-md px-2.5 py-1 transition cursor-pointer {mainView === item.id
+						? 'bg-sky-600 text-white shadow-xs'
+						: 'text-zinc-400 hover:text-zinc-200'}"
+				>
+					{item.label}
+				</button>
+			{/each}
+		</div>
 	</div>
 
 	<!-- Right: Live Status, Telemetry & Settings -->

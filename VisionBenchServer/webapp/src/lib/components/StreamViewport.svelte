@@ -35,7 +35,7 @@
 
 <section
 	bind:this={container}
-	class="lg:col-span-8 flex flex-col rounded-xl border border-zinc-800 bg-zinc-900 overflow-hidden shadow-lg min-h-0"
+	class="flex-1 flex flex-col rounded-xl border border-zinc-800 bg-zinc-900 overflow-hidden shadow-lg min-h-0"
 >
 	<div class="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-2 bg-zinc-900/95">
 		<div class="flex items-center gap-2 min-w-0">

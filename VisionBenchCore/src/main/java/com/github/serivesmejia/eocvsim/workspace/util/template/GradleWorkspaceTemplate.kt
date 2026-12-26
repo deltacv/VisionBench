@@ -18,9 +18,9 @@ object GradleWorkspaceTemplate : WorkspaceTemplate() {
     val logger by loggerForThis()
 
     override val id: String = "gradle"
-    override val name: String = "Gradle / VS Code Project"
+    override val name: String = "Gradle Project (Advanced)"
     override val description: String =
-        "Full Gradle project configured for VS Code or IntelliJ IDEA with Java autocompletion."
+        "Standalone Gradle project for external IDE builds or CI."
 
     private fun openTemplateZipResource(): InputStream? =
         javaClass.getResourceAsStream("/templates/gradle_workspace.zip")

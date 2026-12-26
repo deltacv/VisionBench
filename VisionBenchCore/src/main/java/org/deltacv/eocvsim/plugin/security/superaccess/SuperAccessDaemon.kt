@@ -24,6 +24,7 @@ import org.deltacv.eocvsim.plugin.security.AuthorityFetcher
 import org.deltacv.eocvsim.plugin.security.MutablePluginSignature
 import org.java_websocket.client.WebSocketClient
 import org.java_websocket.handshake.ServerHandshake
+import java.awt.GraphicsEnvironment
 import java.io.File
 import java.lang.Exception
 import java.net.InetSocketAddress
@@ -54,7 +55,7 @@ object SuperAccessDaemon {
     }
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS, include = JsonTypeInfo.As.PROPERTY, property = "@class")
-    sealed class SuperAccessResponse(val id: Int) {
+    sealed class SuperAccessResponse(val id: Int    ) {
         class Success(id: Int) : SuperAccessResponse(id)
         class Failure(id: Int) : SuperAccessResponse(id)
         class HttpServerReady(val httpPort: Int) : SuperAccessResponse(-1)
@@ -81,7 +82,7 @@ object SuperAccessDaemon {
             exitProcess(-1)
         }
 
-        val isHeadless = java.awt.GraphicsEnvironment.isHeadless()
+        val isHeadless = GraphicsEnvironment.isHeadless()
         val prompter = SuperAccessPrompter.fromDaemonArgs(args.drop(2))
         val httpToken = args.drop(2 + prompter.toDaemonArgs().size).firstOrNull()?.takeIf { it.isNotBlank() }
 

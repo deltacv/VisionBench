@@ -14,6 +14,7 @@
 	import TopBar from '../lib/components/TopBar.svelte';
 	import StreamViewport from '../lib/components/StreamViewport.svelte';
 	import ProjectsModal from '../lib/components/ProjectsModal.svelte';
+	import CodeEditorPanel from '../lib/components/CodeEditorPanel.svelte';
 	import WorkspaceActionModal from '../lib/components/WorkspaceActionModal.svelte';
 	import SuperAccessModal from '../lib/components/SuperAccessModal.svelte';
 
@@ -63,6 +64,8 @@
 	// Unified Project modal state
 	let workspace = $state<WorkspaceData | null>(null);
 	let showProjectModal = $state(false);
+	let mainView = $state<'stream' | 'split' | 'code'>('stream');
+	let requestedEditorFile = $state<string | null>(null);
 	let projectBusy = $state(false);
 	let showPipelineNewMenu = $state(false);
 	let activeWorkspaceAction = $state<WorkspaceActionInfo | null>(null);
@@ -646,24 +649,54 @@
 		{workspace}
 		{wsConnected}
 		{fpsSparklinePoints}
+		{mainView}
+		onChangeView={(v) => (mainView = v)}
 		onOpenProjects={openProjectModal}
 		onOpenSettings={openSettingsModal}
 	/>
 
 	<!-- Main Workspace -->
 	<main class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 max-w-[1800px] w-full mx-auto">
-		<StreamViewport
-			{status}
-			{streamUrl}
-			{copiedStreamUrl}
-			onToggleOverlay={toggleOverlay}
-			onCopyUrl={copyStreamUrl}
-			onReload={() => (streamNonce += 1)}
-			onTogglePause={togglePause}
-		/>
+		<div class="lg:col-span-8 min-h-0 flex flex-col">
+			{#if mainView === 'stream'}
+				<StreamViewport
+					{status}
+					{streamUrl}
+					{copiedStreamUrl}
+					onToggleOverlay={toggleOverlay}
+					onCopyUrl={copyStreamUrl}
+					onReload={() => (streamNonce += 1)}
+					onTogglePause={togglePause}
+				/>
+			{/if}
 
-		<!-- Right Tabbed Sidebar -->
-		<aside class="lg:col-span-4 flex flex-col rounded-xl border border-zinc-800 bg-zinc-900 overflow-hidden shadow-lg min-h-0">
+			<div class="{mainView === 'stream' ? 'hidden' : 'flex flex-col flex-1 min-h-0'}">
+				<CodeEditorPanel
+					workspaceName={workspace?.name ?? 'Scratchpad'}
+					requestedFile={requestedEditorFile}
+					onRequestedFileHandled={() => (requestedEditorFile = null)}
+					onTriggerBuild={triggerBuild}
+				/>
+			</div>
+		</div>
+
+		<!-- Right Column (Compact Stream in Split + Tabbed Sidebar) -->
+		<div class="lg:col-span-4 flex flex-col gap-4 min-h-0">
+			{#if mainView === 'split'}
+				<div class="h-[260px] shrink-0 flex flex-col min-h-0">
+					<StreamViewport
+						{status}
+						{streamUrl}
+						{copiedStreamUrl}
+						onToggleOverlay={toggleOverlay}
+						onCopyUrl={copyStreamUrl}
+						onReload={() => (streamNonce += 1)}
+						onTogglePause={togglePause}
+					/>
+				</div>
+			{/if}
+
+			<aside class="flex-1 flex flex-col rounded-xl border border-zinc-800 bg-zinc-900 overflow-hidden shadow-lg min-h-0">
 			<!-- Tabs -->
 			<nav class="grid grid-cols-3 border-b border-zinc-800 bg-zinc-950/60 text-xs font-medium">
 				<button
@@ -752,10 +785,9 @@
 									<button
 										type="button"
 										onclick={() => (showPipelineNewMenu = !showPipelineNewMenu)}
-										class="rounded border border-sky-700/70 bg-sky-950/60 px-2 py-0.5 text-[11px] font-medium text-sky-300 hover:bg-sky-900/70 transition cursor-pointer flex items-center gap-1"
+										class="rounded border border-sky-700/70 bg-sky-950/60 px-2 py-0.5 text-[11px] font-medium text-sky-300 hover:bg-sky-900/70 transition cursor-pointer"
 									>
-										<span>+ New</span>
-										<span class="text-[9px]">▾</span>
+										+ New
 									</button>
 
 									{#if showPipelineNewMenu}
@@ -831,6 +863,18 @@
 												: 'border-sky-700/60 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60'}"
 										>
 											{p.action.label}
+										</button>
+									{:else if p.source !== 'PLUGIN' && p.source !== 'CLASSPATH'}
+										<button
+											type="button"
+											title="Edit Java source"
+											onclick={() => {
+												requestedEditorFile = p.name;
+												if (mainView === 'stream') mainView = 'code';
+											}}
+											class="shrink-0 rounded-md border border-indigo-700/60 bg-indigo-950/50 px-2 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-900/60 transition cursor-pointer"
+										>
+											Edit
 										</button>
 									{/if}
 								</div>
@@ -985,6 +1029,7 @@
 				{/if}
 			</div>
 		</aside>
+		</div>
 	</main>
 
 	{#if showCreateSource}
@@ -1378,7 +1423,6 @@
 		{workspace}
 		onClose={() => (showProjectModal = false)}
 		onWorkspaceUpdated={(ws) => (workspace = ws)}
-		onRunAction={triggerWorkspaceAction}
 	/>
 
 	<WorkspaceActionModal

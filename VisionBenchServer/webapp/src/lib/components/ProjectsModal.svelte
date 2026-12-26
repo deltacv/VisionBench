@@ -1,17 +1,16 @@
 <script lang="ts">
-	import type { WorkspaceActionInfo, WorkspaceData } from '../types';
+	import type { WorkspaceData } from '../types';
 
 	interface Props {
 		open: boolean;
 		workspace: WorkspaceData | null;
 		onClose: () => void;
 		onWorkspaceUpdated: (ws: WorkspaceData) => void;
-		onRunAction: (action: WorkspaceActionInfo) => void;
 	}
 
-	let { open, workspace, onClose, onWorkspaceUpdated, onRunAction }: Props = $props();
+	let { open, workspace, onClose, onWorkspaceUpdated }: Props = $props();
 
-	let inlineMode = $state<'none' | 'create' | 'import'>('none');
+	let view = $state<'list' | 'create' | 'import'>('list');
 	let newProjectName = $state('');
 	let selectedTemplateId = $state('');
 	let importProjectName = $state('');
@@ -23,16 +22,6 @@
 		if (!selectedTemplateId && workspace?.templates?.length) {
 			selectedTemplateId = workspace.templates[0].id;
 		}
-	});
-
-	const groupedActions = $derived.by(() => {
-		const groups: Record<string, WorkspaceActionInfo[]> = {};
-		for (const act of workspace?.actions ?? []) {
-			const owner = act.owner || 'Plugins';
-			if (!groups[owner]) groups[owner] = [];
-			groups[owner].push(act);
-		}
-		return Object.entries(groups);
 	});
 
 	async function openProject(name: string) {
@@ -72,25 +61,6 @@
 		}
 	}
 
-	async function toggleJavaCompilation() {
-		if (!workspace) return;
-		busy = true;
-		error = null;
-		try {
-			const res = await fetch('/api/workspace/java-compilation', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ enabled: !workspace.javaCompilationEnabled })
-			});
-			const data = await res.json().catch(() => ({}));
-			if (res.ok && data.workspace) {
-				onWorkspaceUpdated(data.workspace);
-			}
-		} finally {
-			busy = false;
-		}
-	}
-
 	function exportZip(name?: string) {
 		const q = name ? `?name=${encodeURIComponent(name)}` : '';
 		window.open(`/api/workspace/export${q}`, '_blank');
@@ -117,7 +87,7 @@
 			}
 			if (data.workspace) onWorkspaceUpdated(data.workspace);
 			newProjectName = '';
-			inlineMode = 'none';
+			view = 'list';
 			onClose();
 		} finally {
 			busy = false;
@@ -148,26 +118,8 @@
 			if (data.workspace) onWorkspaceUpdated(data.workspace);
 			importZipFile = null;
 			importProjectName = '';
-			inlineMode = 'none';
+			view = 'list';
 			onClose();
-		} finally {
-			busy = false;
-		}
-	}
-
-	async function runAction(id: string) {
-		busy = true;
-		error = null;
-		try {
-			const res = await fetch('/api/workspace/action', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ id })
-			});
-			if (!res.ok) {
-				const data = await res.json().catch(() => ({}));
-				error = data.error ?? 'Action failed';
-			}
 		} finally {
 			busy = false;
 		}
@@ -201,216 +153,234 @@
 					</div>
 				{/if}
 
-				<!-- Action Toolbar -->
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<div class="flex items-center gap-2">
-						<button
-							type="button"
-							onclick={() => {
-								inlineMode = inlineMode === 'create' ? 'none' : 'create';
-								error = null;
-							}}
-							class="rounded-lg px-3 py-1.5 text-xs font-medium transition cursor-pointer {inlineMode === 'create'
-								? 'bg-sky-600 text-white'
-								: 'bg-sky-600/90 text-white hover:bg-sky-500'}"
-						>
-							+ New Project
-						</button>
-						<button
-							type="button"
-							onclick={() => {
-								inlineMode = inlineMode === 'import' ? 'none' : 'import';
-								error = null;
-							}}
-							class="rounded-lg border px-3 py-1.5 text-xs font-medium transition cursor-pointer {inlineMode === 'import'
-								? 'border-sky-500 bg-sky-500/15 text-sky-300'
-								: 'border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'}"
-						>
-							Import .zip
-						</button>
-					</div>
-
-					<div class="flex items-center gap-2">
-						<button
-							type="button"
-							onclick={toggleJavaCompilation}
-							disabled={busy || !workspace}
-							class="rounded-lg border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer disabled:opacity-50 {workspace?.javaCompilationEnabled
-								? 'border-emerald-700/70 bg-emerald-950/50 text-emerald-300 hover:bg-emerald-900/50'
-								: 'border-zinc-700 bg-zinc-800 text-zinc-400 hover:bg-zinc-700'}"
-							title="Toggle Java Compilation (ECJ) for active project"
-						>
-							Java: {workspace?.javaCompilationEnabled ? 'On' : 'Off'}
-						</button>
-						{#if workspace && !workspace.isDefault}
+				{#if view === 'list'}
+					<!-- Action Toolbar -->
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div class="flex items-center gap-2">
 							<button
 								type="button"
-								onclick={closeProject}
-								disabled={busy}
-								class="rounded-lg border border-rose-800/70 bg-rose-950/40 px-2.5 py-1.5 text-[11px] font-medium text-rose-300 hover:bg-rose-900/50 cursor-pointer disabled:opacity-50"
+								onclick={() => {
+									view = 'create';
+									error = null;
+								}}
+								class="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 transition cursor-pointer"
 							>
-								Close
+								+ New Project
 							</button>
+							<button
+								type="button"
+								onclick={() => {
+									view = 'import';
+									error = null;
+								}}
+								class="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 transition cursor-pointer"
+							>
+								Import .zip
+							</button>
+						</div>
+
+						{#if workspace && !workspace.isDefault}
+							<div class="flex items-center gap-2">
+								<button
+									type="button"
+									onclick={closeProject}
+									disabled={busy}
+									class="rounded-lg border border-rose-800/70 bg-rose-950/40 px-2.5 py-1.5 text-[11px] font-medium text-rose-300 hover:bg-rose-900/50 cursor-pointer disabled:opacity-50"
+								>
+									Close
+								</button>
+							</div>
 						{/if}
 					</div>
-				</div>
 
-				<!-- Inline Create Form -->
-				{#if inlineMode === 'create'}
-					<form onsubmit={createProject} class="rounded-lg border border-sky-500/30 bg-zinc-950/80 p-4 space-y-3">
-						<div class="flex items-center justify-between">
-							<span class="text-xs font-semibold text-zinc-100">Create New Project</span>
+					<!-- Projects List -->
+					<div class="rounded-lg border border-zinc-800 bg-zinc-950/70 divide-y divide-zinc-800/70 max-h-72 overflow-y-auto">
+						{#if (workspace?.projects?.length ?? 0) === 0}
+							<div class="p-6 text-xs text-zinc-500 text-center">
+								No projects yet. Click "+ New Project" or "Import .zip" to get started.
+							</div>
+						{:else}
+							{#each workspace?.projects ?? [] as proj (proj.name)}
+								<div class="flex items-center justify-between px-3.5 py-2.5 text-xs hover:bg-zinc-900/60">
+									<div class="flex items-center gap-2 min-w-0">
+										<span class="font-medium text-zinc-100 truncate">{proj.name}</span>
+										{#if proj.isActive}
+											<span class="rounded bg-sky-500/20 border border-sky-500/40 px-1.5 py-0.5 text-[10px] text-sky-300">
+												Active
+											</span>
+										{/if}
+									</div>
+									<div class="flex items-center gap-1.5 shrink-0">
+										<button
+											type="button"
+											onclick={() => exportZip(proj.name)}
+											class="rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer"
+										>
+											Export .zip
+										</button>
+										{#if !proj.isActive}
+											<button
+												type="button"
+												onclick={() => openProject(proj.name)}
+												disabled={busy}
+												class="rounded bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-500 cursor-pointer disabled:opacity-50"
+											>
+												Open
+											</button>
+										{/if}
+									</div>
+								</div>
+							{/each}
+						{/if}
+					</div>
+				{:else if view === 'create'}
+					<form onsubmit={createProject} class="space-y-4">
+						<div class="flex items-center gap-2">
 							<button
 								type="button"
-								onclick={() => (inlineMode = 'none')}
-								class="text-xs text-zinc-500 hover:text-zinc-300 cursor-pointer"
+								onclick={() => {
+									view = 'list';
+									error = null;
+								}}
+								class="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-700 transition cursor-pointer"
+							>
+								← Back
+							</button>
+							<h3 class="text-xs font-semibold text-zinc-100">Create New Project</h3>
+						</div>
+
+						<div class="space-y-1.5">
+							<label for="new-project-name" class="block text-[11px] font-medium text-zinc-400">
+								Project Name
+							</label>
+							<input
+								id="new-project-name"
+								type="text"
+								required
+								bind:value={newProjectName}
+								placeholder="e.g. RobotVision2027"
+								class="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-sky-500"
+							/>
+						</div>
+
+						<div class="space-y-1.5">
+							<span class="block text-[11px] font-medium text-zinc-400">Template</span>
+							<div class="flex flex-col gap-2 max-h-56 overflow-y-auto pr-1">
+								{#each workspace?.templates ?? [] as tpl (tpl.id)}
+									{@const selected = selectedTemplateId === tpl.id}
+									<button
+										type="button"
+										onclick={() => (selectedTemplateId = tpl.id)}
+										class="w-full text-left rounded-lg border px-3.5 py-2.5 transition cursor-pointer flex items-start gap-3 {selected
+											? 'border-sky-500 bg-sky-500/10'
+											: 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700 hover:bg-zinc-900/60'}"
+									>
+										<span
+											class="mt-0.5 h-3.5 w-3.5 rounded-full border shrink-0 flex items-center justify-center {selected
+												? 'border-sky-400 bg-sky-500/20'
+												: 'border-zinc-600'}"
+										>
+											{#if selected}
+												<span class="h-1.5 w-1.5 rounded-full bg-sky-400"></span>
+											{/if}
+										</span>
+										<div class="min-w-0">
+											<div class="text-xs font-semibold text-zinc-100">{tpl.name}</div>
+											<div class="text-[11px] text-zinc-400 mt-0.5">{tpl.description}</div>
+										</div>
+									</button>
+								{/each}
+							</div>
+						</div>
+
+						<div class="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+							<button
+								type="button"
+								onclick={() => {
+									view = 'list';
+									error = null;
+								}}
+								class="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-700 transition cursor-pointer"
 							>
 								Cancel
 							</button>
-						</div>
-
-						<input
-							type="text"
-							required
-							bind:value={newProjectName}
-							placeholder="Project name (e.g. RobotVision2027)"
-							class="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-sky-500"
-						/>
-
-						<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-							{#each workspace?.templates ?? [] as tpl (tpl.id)}
-								<button
-									type="button"
-									onclick={() => (selectedTemplateId = tpl.id)}
-									class="text-left rounded-lg border p-2.5 transition cursor-pointer {selectedTemplateId === tpl.id
-										? 'border-sky-500 bg-sky-500/10'
-										: 'border-zinc-800 bg-zinc-900 hover:border-zinc-700'}"
-								>
-									<div class="text-xs font-semibold text-zinc-100">{tpl.name}</div>
-									<div class="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">{tpl.description}</div>
-								</button>
-							{/each}
-						</div>
-
-						<div class="flex justify-end">
 							<button
 								type="submit"
 								disabled={busy || !newProjectName.trim() || !selectedTemplateId}
-								class="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
+								class="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50 transition cursor-pointer"
 							>
 								{busy ? 'Creating...' : 'Create & Open'}
 							</button>
 						</div>
 					</form>
-				{/if}
-
-				<!-- Inline Import Form -->
-				{#if inlineMode === 'import'}
-					<form onsubmit={importZip} class="rounded-lg border border-sky-500/30 bg-zinc-950/80 p-4 space-y-3">
-						<div class="flex items-center justify-between">
-							<span class="text-xs font-semibold text-zinc-100">Import Project (.zip)</span>
+				{:else if view === 'import'}
+					<form onsubmit={importZip} class="space-y-4">
+						<div class="flex items-center gap-2">
 							<button
 								type="button"
-								onclick={() => (inlineMode = 'none')}
-								class="text-xs text-zinc-500 hover:text-zinc-300 cursor-pointer"
+								onclick={() => {
+									view = 'list';
+									error = null;
+								}}
+								class="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-700 transition cursor-pointer"
+							>
+								← Back
+							</button>
+							<h3 class="text-xs font-semibold text-zinc-100">Import Project (.zip)</h3>
+						</div>
+
+						<div class="space-y-3">
+							<div class="space-y-1.5">
+								<label for="import-zip-file" class="block text-[11px] font-medium text-zinc-400">
+									Project Archive (.zip)
+								</label>
+								<input
+									id="import-zip-file"
+									type="file"
+									accept=".zip,application/zip"
+									required
+									onchange={(e) => {
+										const input = e.currentTarget as HTMLInputElement;
+										importZipFile = input.files?.[0] ?? null;
+									}}
+									class="block w-full rounded-lg border border-zinc-800 bg-zinc-950 p-1.5 text-xs text-zinc-300 file:mr-2.5 file:rounded file:border-0 file:bg-zinc-800 file:px-2.5 file:py-1.5 file:text-xs file:text-zinc-200 hover:file:bg-zinc-700"
+								/>
+							</div>
+
+							<div class="space-y-1.5">
+								<label for="import-project-name" class="block text-[11px] font-medium text-zinc-400">
+									Project Name (optional)
+								</label>
+								<input
+									id="import-project-name"
+									type="text"
+									bind:value={importProjectName}
+									placeholder="Leave empty to use archive name"
+									class="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-sky-500"
+								/>
+							</div>
+						</div>
+
+						<div class="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+							<button
+								type="button"
+								onclick={() => {
+									view = 'list';
+									error = null;
+								}}
+								class="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-700 transition cursor-pointer"
 							>
 								Cancel
 							</button>
-						</div>
-
-						<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-							<input
-								type="file"
-								accept=".zip,application/zip"
-								required
-								onchange={(e) => {
-									const input = e.currentTarget as HTMLInputElement;
-									importZipFile = input.files?.[0] ?? null;
-								}}
-								class="block w-full text-xs text-zinc-300 file:mr-2.5 file:rounded file:border-0 file:bg-zinc-800 file:px-2.5 file:py-1.5 file:text-xs file:text-zinc-200 hover:file:bg-zinc-700"
-							/>
-							<input
-								type="text"
-								bind:value={importProjectName}
-								placeholder="Project name (optional)"
-								class="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-sky-500"
-							/>
-						</div>
-
-						<div class="flex justify-end">
 							<button
 								type="submit"
 								disabled={busy || !importZipFile}
-								class="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
+								class="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50 transition cursor-pointer"
 							>
 								{busy ? 'Importing...' : 'Import & Open'}
 							</button>
 						</div>
 					</form>
-				{/if}
-
-				<!-- Projects List -->
-				<div class="rounded-lg border border-zinc-800 bg-zinc-950/70 divide-y divide-zinc-800/70 max-h-64 overflow-y-auto">
-					{#if (workspace?.projects?.length ?? 0) === 0}
-						<div class="p-4 text-xs text-zinc-500 text-center">
-							No projects yet. Click "+ New Project" or "Import .zip" to get started.
-						</div>
-					{:else}
-						{#each workspace?.projects ?? [] as proj (proj.name)}
-							<div class="flex items-center justify-between px-3.5 py-2.5 text-xs hover:bg-zinc-900/60">
-								<div class="flex items-center gap-2 min-w-0">
-									<span class="font-medium text-zinc-100 truncate">{proj.name}</span>
-									{#if proj.isActive}
-										<span class="rounded bg-sky-500/20 border border-sky-500/40 px-1.5 py-0.5 text-[10px] text-sky-300">
-											Active
-										</span>
-									{/if}
-								</div>
-								<div class="flex items-center gap-1.5 shrink-0">
-									<button
-										type="button"
-										onclick={() => exportZip(proj.name)}
-										class="rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700 cursor-pointer"
-									>
-										Export .zip
-									</button>
-									{#if !proj.isActive}
-										<button
-											type="button"
-											onclick={() => openProject(proj.name)}
-											disabled={busy}
-											class="rounded bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-500 cursor-pointer disabled:opacity-50"
-										>
-											Open
-										</button>
-									{/if}
-								</div>
-							</div>
-						{/each}
-					{/if}
-				</div>
-
-				<!-- Plugin Actions (if any) -->
-				{#if groupedActions.length > 0}
-					<div class="pt-3 border-t border-zinc-800 space-y-2.5">
-						{#each groupedActions as [owner, actions] (owner)}
-							<div class="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 space-y-2">
-								<div class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">{owner}</div>
-								<div class="flex flex-wrap gap-2">
-									{#each actions as act (act.id)}
-										<button
-											type="button"
-											onclick={() => onRunAction(act)}
-											disabled={busy}
-											class="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700 cursor-pointer disabled:opacity-50"
-										>
-											{act.title}
-										</button>
-									{/each}
-								</div>
-							</div>
-						{/each}
-					</div>
 				{/if}
 			</div>
 		</div>

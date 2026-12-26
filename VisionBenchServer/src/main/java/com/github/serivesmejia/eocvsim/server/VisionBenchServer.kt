@@ -10,6 +10,7 @@ import com.github.serivesmejia.eocvsim.BuildInfo
 import com.github.serivesmejia.eocvsim.input.InputSourceManager
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.server.routes.ConfigRoutes
+import com.github.serivesmejia.eocvsim.server.routes.EditorRoutes
 import com.github.serivesmejia.eocvsim.server.routes.PipelineRoutes
 import com.github.serivesmejia.eocvsim.server.routes.PluginProxyRoutes
 import com.github.serivesmejia.eocvsim.server.routes.ServerRoutes
@@ -84,6 +85,7 @@ class VisionBenchServer(
     private val tunerRoutes = TunerRoutes(mapper)
     private val configRoutes = ConfigRoutes(mapper, ::broadcastEvent)
     private val workspaceRoutes = WorkspaceRoutes(mapper, ::broadcastEvent)
+    private val editorRoutes = EditorRoutes(mapper)
     private val pluginProxyRoutes = PluginProxyRoutes()
     private val routeGroups: List<ServerRoutes> = listOf(
         PipelineRoutes(mapper, ::buildStatusSnapshot),
@@ -91,6 +93,7 @@ class VisionBenchServer(
         tunerRoutes,
         configRoutes,
         workspaceRoutes,
+        editorRoutes,
         pluginProxyRoutes,
         StreamRoutes(
             mapper = mapper,
