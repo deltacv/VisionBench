@@ -6,6 +6,7 @@
 package com.github.serivesmejia.eocvsim.server.routes
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.github.serivesmejia.eocvsim.server.editor.ClasspathClassIndex
 import com.github.serivesmejia.eocvsim.server.editor.EcjDiagnosticsRunner
 import com.github.serivesmejia.eocvsim.server.editor.JavaCompletionProvider
 import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
@@ -209,6 +210,15 @@ class EditorRoutes(
                 filePath = path
             )
             ctx.json(mapOf("items" to items))
+        }
+
+        javalin.get("/api/editor/resolve-type") { ctx ->
+            val name = ctx.queryParam("name")?.trim().orEmpty()
+            val candidates = ClasspathClassIndex.findExactClass(
+                simpleName = name,
+                workspaceDir = workspaceManager.workspaceFile.canonicalFile
+            )
+            ctx.json(mapOf("candidates" to candidates))
         }
     }
 

@@ -25,3 +25,7 @@ For deeper architecture and subsystem details, start from the documentation inde
 - `documents/11-tunable-fields.md` — live pipeline tuning and reflected field editing
 
 In short: the app is organized around a lifecycle-driven runtime, a pipeline execution engine, a desktop viewport/rendering layer, and a plugin/workspace ecosystem. The docs in `documents/` are the preferred place to understand the architecture before changing code.
+
+## Webapp UI Guidelines
+
+- Avoid "AI slop" micro-cards and decorative status badges/pills (e.g. wrapping `● Live` or every single metric/label in its own `rounded-lg border bg-zinc-950` box). Keep status indicators, metrics, and secondary labels clean and inline instead of boxing every item into separate bordered cards.

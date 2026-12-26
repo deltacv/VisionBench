@@ -1,1 +1,5 @@
 @import 'tailwindcss';
+
+@theme {
+	--font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}

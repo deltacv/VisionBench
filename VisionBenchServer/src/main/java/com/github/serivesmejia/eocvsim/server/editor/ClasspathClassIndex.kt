@@ -42,6 +42,29 @@ object ClasspathClassIndex {
         return exactStarts.sortedBy { it.first }.take(limit)
     }
 
+    fun findExactClass(simpleName: String, workspaceDir: File? = null): List<String> {
+        if (simpleName.isBlank()) return emptyList()
+        val out = LinkedHashSet<String>()
+        for ((simple, fqn) in findWorkspaceClasses(workspaceDir)) {
+            if (simple == simpleName) out.add(fqn)
+        }
+        for ((pkg, classes) in packageIndex) {
+            if (simpleName in classes) {
+                out.add("$pkg.$simpleName")
+            }
+        }
+        return out.sortedWith(
+            compareBy<String> { pkg ->
+                val p = pkg.substringBeforeLast('.', "")
+                when {
+                    p in COMMON_PACKAGES -> 0
+                    p.startsWith("org.opencv.") || p.startsWith("org.openftc.") -> 1
+                    else -> 2
+                }
+            }.thenBy { it }
+        )
+    }
+
     fun findWorkspaceClasses(workspaceDir: File?): List<Pair<String, String>> {
         if (workspaceDir == null || !workspaceDir.exists() || !workspaceDir.isDirectory) return emptyList()
         val ignored = setOf(".git", ".gradle", ".idea", ".vscode", "build", "out", "bin")

@@ -4,7 +4,6 @@
 	interface Props {
 		status: Status | null;
 		workspace: WorkspaceData | null;
-		wsConnected: boolean;
 		fpsSparklinePoints: string;
 		mainView: 'stream' | 'split' | 'code';
 		onChangeView: (view: 'stream' | 'split' | 'code') => void;
@@ -15,7 +14,6 @@
 	let {
 		status,
 		workspace,
-		wsConnected,
 		fpsSparklinePoints,
 		mainView,
 		onChangeView,
@@ -81,19 +79,8 @@
 		</div>
 	</div>
 
-	<!-- Right: Live Status, Telemetry & Settings -->
+	<!-- Right: Telemetry & Settings -->
 	<div class="flex items-center gap-2 text-xs font-mono">
-		<div
-			class="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-1 text-[11px] font-sans {wsConnected
-				? 'text-emerald-400'
-				: 'text-amber-400'}"
-		>
-			<span
-				class="h-1.5 w-1.5 rounded-full {wsConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}"
-			></span>
-			<span class="hidden md:inline">{wsConnected ? 'Live' : 'Reconnecting'}</span>
-		</div>
-
 		{#if fpsSparklinePoints}
 			<div class="hidden xl:flex items-center rounded-lg border border-zinc-800 bg-zinc-950/70 px-2 py-1">
 				<svg width="96" height="20" class="overflow-visible">
