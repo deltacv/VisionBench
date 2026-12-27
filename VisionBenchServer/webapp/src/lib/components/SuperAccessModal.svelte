@@ -21,51 +21,62 @@
 </script>
 
 {#if prompt}
-	<div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 backdrop-blur-xs p-4">
-		<div class="w-full max-w-md rounded-xl border border-amber-700/60 bg-zinc-900 shadow-2xl overflow-hidden">
-			<div class="flex items-center gap-3 border-b border-zinc-800 px-5 py-3.5 bg-amber-950/25">
-				<div class="h-8 w-8 rounded-lg bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 text-sm font-bold">
-					!
-				</div>
-				<div>
-					<div class="text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+	<div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+		<div class="w-full max-w-md rounded-lg border border-zinc-800 border-t-2 border-t-amber-500/80 bg-zinc-900 shadow-2xl overflow-hidden">
+			<div class="flex items-start gap-3 border-b border-zinc-800/80 px-5 py-4">
+				<svg
+					class="mt-0.5 h-4 w-4 shrink-0 text-amber-400"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+					<path d="M12 9v4" />
+					<path d="M12 17h.01" />
+				</svg>
+				<div class="min-w-0">
+					<div class="text-[11px] font-medium uppercase tracking-wider text-amber-400/90">
 						Plugin Security Request
 					</div>
 					<h2 class="text-sm font-semibold text-zinc-100">SuperAccess Requested</h2>
 				</div>
 			</div>
 
-			<div class="p-5 space-y-4">
-				<div class="rounded-lg border border-zinc-800 bg-zinc-950/80 p-3.5 space-y-2">
-					<div class="text-xs font-semibold text-zinc-100">{prompt.pluginName}</div>
+			<div class="px-5 py-4 space-y-3.5">
+				<div class="border-b border-zinc-800/70 pb-3 space-y-1">
+					<div class="text-xs font-medium text-zinc-100 break-words">{prompt.pluginName}</div>
 					{#if prompt.authorityName && !prompt.untrusted}
-						<div class="inline-flex items-center gap-1.5 rounded bg-emerald-950/60 border border-emerald-700/50 px-2 py-0.5 text-[11px] text-emerald-300">
+						<div class="text-[11px] text-emerald-400">
 							Digitally signed by {prompt.authorityName}
 						</div>
 					{:else}
-						<div class="inline-flex items-center gap-1.5 rounded bg-rose-950/60 border border-rose-700/50 px-2 py-0.5 text-[11px] text-rose-300">
+						<div class="text-[11px] font-medium text-rose-400">
 							Unsigned / Untrusted Plugin
 						</div>
 					{/if}
 				</div>
 
 				<p class="text-xs text-zinc-300 leading-relaxed">
-					This plugin is requesting unrestricted host access (<strong>SuperAccess</strong>) to run external
+					This plugin is requesting unrestricted host access (<span class="font-medium text-zinc-100">SuperAccess</span>) to run external
 					processes, network sockets, or access files outside its sandbox.
 				</p>
 
 				{#if prompt.reason}
-					<div class="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-xs text-zinc-300 italic">
+					<blockquote class="border-l-2 border-amber-500/45 pl-3 py-0.5 text-xs text-zinc-400 leading-relaxed">
 						"{prompt.reason}"
-					</div>
+					</blockquote>
 				{/if}
 
-				<div class="flex justify-end gap-2 pt-2 border-t border-zinc-800">
+				<div class="flex justify-end gap-2 pt-3 border-t border-zinc-800/80">
 					<button
 						type="button"
 						disabled={busy}
 						onclick={() => handleDecision(false)}
-						class="rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 cursor-pointer disabled:opacity-50"
+						class="rounded-md border border-zinc-700 bg-zinc-800/80 px-3.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
 					>
 						Deny
 					</button>
@@ -73,7 +84,7 @@
 						type="button"
 						disabled={busy}
 						onclick={() => handleDecision(true)}
-						class="rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-amber-500 cursor-pointer disabled:opacity-50"
+						class="rounded-md bg-amber-600/90 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-amber-600 cursor-pointer disabled:opacity-50"
 					>
 						{busy ? 'Applying...' : 'Allow SuperAccess'}
 					</button>

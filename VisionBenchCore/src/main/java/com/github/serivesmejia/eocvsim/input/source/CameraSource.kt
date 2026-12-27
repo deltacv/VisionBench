@@ -111,9 +111,26 @@ class CameraSource : InputSource, KoinComponent {
 
     override fun init(): Boolean {
         if (initialized) return false
-        initialized = true
 
-        val cameras by lazy { UsbCamera.enumerateUsbCameras() }
+        if (!openCameraAndSink()) {
+            return false
+        }
+
+        initialized = true
+        frameReady = true
+        capTimeNanos = System.nanoTime()
+        currentWebcamIndex = cameraPortIndex
+        startCaptureThread()
+        return true
+    }
+
+    private fun openCameraAndSink(): Boolean {
+        val cameras = try {
+            UsbCamera.enumerateUsbCameras()
+        } catch (e: Exception) {
+            logger.warn("Error enumerating USB cameras", e)
+            return false
+        }
 
         val matchedInfo = when {
             exactPortMatch -> cameras.firstOrNull {
@@ -149,48 +166,89 @@ class CameraSource : InputSource, KoinComponent {
             else -> null
         }
 
-        camera = if (matchedInfo != null) {
-            webcamName = matchedInfo.name
-            UsbCamera(matchedInfo.name, matchedInfo.dev)
-        } else {
-            UsbCamera("$cameraPortIndex", cameraPortIndex)
-        }
-
-        camera!!.videoMode = videoMode ?: camera!!.videoMode
-
-        logger.info("Camera started: ${matchedInfo?.name ?: webcamName.ifEmpty { "Camera $cameraPortIndex" }} ${camera!!.videoMode?.stringify()}")
-
-        cvSink = CvSink("eocvsim_sink_$cameraPortIndex", PixelFormat.BGR).also {
-            it.source = camera
-        }
-
-        if (cvSink!!.grabFrame(frontFrame, configManager.config.webcamOpenTimeoutSec) == 0L || frontFrame.empty()) {
-            logger.error("Failed to open camera: ${cvSink!!.error}")
-            teardown()
+        val openedCamera = try {
+            if (matchedInfo != null) {
+                webcamName = matchedInfo.name
+                UsbCamera(matchedInfo.name, matchedInfo.dev)
+            } else {
+                UsbCamera("$cameraPortIndex", cameraPortIndex)
+            }
+        } catch (e: Exception) {
+            logger.error("Failed to create UsbCamera for port $cameraPortIndex", e)
             return false
         }
 
-        frameReady = true
-        capTimeNanos = System.nanoTime()
-        currentWebcamIndex = cameraPortIndex
-        startCaptureThread()
+        camera = openedCamera
+        openedCamera.videoMode = videoMode ?: openedCamera.videoMode
+
+        logger.info("Camera started: ${matchedInfo?.name ?: webcamName.ifEmpty { "Camera $cameraPortIndex" }} ${openedCamera.videoMode?.stringify()}")
+
+        val sink = try {
+            CvSink("eocvsim_sink_$cameraPortIndex", PixelFormat.BGR).also {
+                it.source = openedCamera
+            }
+        } catch (e: Exception) {
+            logger.error("Failed to create CvSink for camera $cameraPortIndex", e)
+            closeCameraAndSink()
+            return false
+        }
+        cvSink = sink
+
+        val grabOk = try {
+            sink.grabFrame(frontFrame, configManager.config.webcamOpenTimeoutSec) != 0L && !frontFrame.empty()
+        } catch (e: Exception) {
+            logger.error("Error grabbing initial camera frame", e)
+            false
+        }
+
+        if (!grabOk) {
+            logger.error("Failed to open camera: ${sink.error}")
+            closeCameraAndSink()
+            return false
+        }
+
         return true
+    }
+
+    private fun closeCameraAndSink() {
+        runCatching { cvSink?.close() }
+        cvSink = null
+        runCatching { camera?.close() }
+        camera = null
     }
 
     private fun startCaptureThread() {
         stopCapture = false
         captureThread = Thread({
+            var consecutiveFailures = 0
+            var reconnectAttempts = 0
+
             while (!stopCapture && initialized) {
-                val sink = cvSink ?: break
+                val sink = cvSink
+                if (sink == null) {
+                    if (!attemptReconnect(++reconnectAttempts)) break
+                    consecutiveFailures = 0
+                    reconnectAttempts = 0
+                    continue
+                }
+
                 val ts = try {
                     sink.grabFrame(grabFrame, configManager.config.webcamNewFrameTimeoutSec)
                 } catch (e: Exception) {
                     if (stopCapture || !initialized) break
                     logger.warn("Error grabbing camera frame", e)
-                    continue
+                    0L
                 }
                 if (stopCapture || !initialized) break
-                if (ts != 0L && !grabFrame.empty() && !isPaused) {
+
+                if (isPaused) {
+                    consecutiveFailures = 0
+                    continue
+                }
+
+                if (ts != 0L && !grabFrame.empty()) {
+                    consecutiveFailures = 0
+                    reconnectAttempts = 0
                     synchronized(frameLock) {
                         val tmp = frontFrame
                         frontFrame = grabFrame
@@ -198,12 +256,50 @@ class CameraSource : InputSource, KoinComponent {
                         capTimeNanos = ts
                         frameReady = true
                     }
+                } else {
+                    consecutiveFailures++
+                    if (consecutiveFailures >= 3) {
+                        logger.warn(
+                            "Camera stream stalled or disconnected ({}), attempting recovery...",
+                            webcamName.ifEmpty { "port $cameraPortIndex" }
+                        )
+                        closeCameraAndSink()
+                        if (attemptReconnect(++reconnectAttempts)) {
+                            consecutiveFailures = 0
+                            reconnectAttempts = 0
+                        }
+                    }
                 }
             }
         }, "CameraSource-Capture-$cameraPortIndex").apply {
             isDaemon = true
             start()
         }
+    }
+
+    private fun attemptReconnect(attempt: Int): Boolean {
+        val backoffMs = (1000L * attempt.coerceAtMost(3))
+        try {
+            Thread.sleep(backoffMs)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return false
+        }
+        if (stopCapture || !initialized) return false
+
+        val ok = synchronized(frameLock) {
+            if (openCameraAndSink()) {
+                capTimeNanos = System.nanoTime()
+                frameReady = true
+                true
+            } else {
+                false
+            }
+        }
+        if (ok) {
+            logger.info("Camera recovered: {}", webcamName.ifEmpty { "port $cameraPortIndex" })
+        }
+        return ok
     }
 
     override fun reset() {
@@ -242,10 +338,7 @@ class CameraSource : InputSource, KoinComponent {
         val thread = captureThread
         captureThread = null
         thread?.interrupt()
-        cvSink?.close()
-        cvSink = null
-        camera?.close()
-        camera = null
+        closeCameraAndSink()
         if (thread != null && thread !== Thread.currentThread()) {
             try {
                 thread.join(500)

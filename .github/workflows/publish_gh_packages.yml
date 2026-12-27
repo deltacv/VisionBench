@@ -30,7 +30,7 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Publish Common, Vision, and VisionBenchCore to GitHub Packages
+      - name: Publish Common, FtcVision, and VisionBenchCore to GitHub Packages
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -47,6 +47,6 @@ jobs:
 
           ./gradlew $VERSION_ARGS \
             :Common:publishAllPublicationsToGitHubPackagesRepository \
-            :Vision:publishAllPublicationsToGitHubPackagesRepository \
+            :FtcVision:publishAllPublicationsToGitHubPackagesRepository \
             :VisionBenchCore:publishAllPublicationsToGitHubPackagesRepository \
             --no-daemon

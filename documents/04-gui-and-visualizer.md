@@ -31,7 +31,7 @@ The visualizer gathers runtime dependencies from Koin, including the config mana
 
 ## Viewport and rendering setup
 
-`DesktopModule.kt` provides a singleton `SwingOpenCvViewport` from the `Vision` module (bound to `OpenCvViewport`), which `Visualizer` injects and attaches to the frame:
+`DesktopModule.kt` provides a singleton `SwingOpenCvViewport` from the `FtcVision` module (bound to `OpenCvViewport`), which `Visualizer` injects and attaches to the frame:
 
 - `viewport` is instantiated in `eocvSimDesktopModule` with a default size (`1080x720`) and descriptor string
 - `Visualizer` initializes and styles the viewport based on theme

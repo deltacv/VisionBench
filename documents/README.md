@@ -8,7 +8,7 @@ This directory contains subsystem guides for the project’s major runtime areas
 - `VisionBenchDesktop/` — desktop Swing application (`Main.kt`, `Visualizer`, themes, dialogs, and embedded VisionGraph plugin)
 - `VisionBenchServer/` — headless Javalin HTTP/WebSocket + MJPEG server (`ServerMain.kt`) and SvelteKit frontend (`webapp/`)
 - `Common/` — shared orchestration (`Orchestrator`, `OrchestrableSubsystemBase`), `EventHandler`, statistics, and utility libraries
-- `Vision/` — OpenCV rendering (`SwingOpenCvViewport`, `OffscreenSkiaOpenCvViewport`) and EasyOpenCV/FTC compatibility layer
+- `FtcVision/` — OpenCV rendering (`SwingOpenCvViewport`, `OffscreenSkiaOpenCvViewport`) and EasyOpenCV/FTC compatibility layer
 - `TeamCode/` — sample FTC-style pipeline code and examples
 - `doc/` — additional project documentation and reference material
 

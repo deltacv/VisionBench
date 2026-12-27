@@ -148,7 +148,7 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.JRELEASER_MAVENCENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
-        run: ./gradlew -Penv=release :Common:publishToMavenCentral :Vision:publishToMavenCentral :VisionBenchCore:publishToMavenCentral :VisionBenchDesktop:publishToMavenCentral -x test -x :VisionBenchDesktop:shadowJar
+        run: ./gradlew -Penv=release :Common:publishToMavenCentral :FtcVision:publishToMavenCentral :VisionBenchCore:publishToMavenCentral :VisionBenchDesktop:publishToMavenCentral -x test -x :VisionBenchDesktop:shadowJar
 
       - name: Download Linux artifacts
         uses: actions/download-artifact@v4

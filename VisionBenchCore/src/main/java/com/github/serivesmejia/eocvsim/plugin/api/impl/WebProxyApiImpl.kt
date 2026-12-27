@@ -16,10 +16,14 @@ class WebProxyApiImpl(
     private val registry: WebProxyRegistry?
 ) : WebProxyApi(owner) {
 
-    private val pluginSlug: String = ownerName
+    private val pluginSlug: String = runCatching {
+        owner.context.loader.pluginInfo.namespace
+    }.getOrElse {
+        owner::class.java.packageName.ifBlank { ownerName }
+    }
         .lowercase()
-        .replace(Regex("[^a-z0-9_-]"), "-")
-        .trim('-')
+        .replace(Regex("[^a-z0-9._-]"), "-")
+        .trim('-', '.')
         .ifEmpty { "plugin" }
 
     override val isSupported: Boolean by apiField { registry != null }

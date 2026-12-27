@@ -12,6 +12,8 @@
 	import ProjectsModal from '../lib/components/ProjectsModal.svelte';
 	import WorkspaceActionModal from '../lib/components/WorkspaceActionModal.svelte';
 	import SuperAccessModal from '../lib/components/SuperAccessModal.svelte';
+	import ToastHost from '../lib/components/ToastHost.svelte';
+	import { showToast } from '../lib/toast.svelte';
 
 	const bench = createBenchClient();
 
@@ -30,16 +32,6 @@
 
 	let activeWorkspaceAction = $state<WorkspaceActionInfo | null>(null);
 	let activeActionEndpoint = $state('/api/workspace/action');
-	let actionToast = $state<{ message: string; ok: boolean } | null>(null);
-	let toastTimer: ReturnType<typeof setTimeout> | null = null;
-
-	function showActionToast(message: string, ok = true) {
-		if (toastTimer) clearTimeout(toastTimer);
-		actionToast = { message, ok };
-		toastTimer = setTimeout(() => {
-			actionToast = null;
-		}, 4500);
-	}
 
 	const streamUrl = $derived.by(() => {
 		if (!bench.status) return '';
@@ -77,9 +69,9 @@
 		}
 		const result = await bench.executeWorkspaceAction(act.id);
 		if (!result.ok) {
-			showActionToast(result.error ?? 'Action failed', false);
+			showToast(result.error ?? 'Action failed', 'error');
 		} else {
-			if (result.message) showActionToast(result.message, true);
+			if (result.message) showToast(result.message, 'success');
 			handleActionOpenUrl(result.openUrl);
 		}
 	}
@@ -103,9 +95,9 @@
 		}
 		const result = await bench.executePipelineAction(p.index);
 		if (!result.ok) {
-			showActionToast(result.error ?? 'Pipeline action failed', false);
+			showToast(result.error ?? 'Pipeline action failed', 'error');
 		} else {
-			if (result.message) showActionToast(result.message, true);
+			if (result.message) showToast(result.message, 'success');
 			handleActionOpenUrl(result.openUrl);
 		}
 	}
@@ -302,7 +294,7 @@
 		endpoint={activeActionEndpoint}
 		onClose={() => (activeWorkspaceAction = null)}
 		onCompleted={(msg, openUrl) => {
-			if (msg) showActionToast(msg, true);
+			if (msg) showToast(msg, 'success');
 			handleActionOpenUrl(openUrl);
 		}}
 	/>
@@ -312,20 +304,5 @@
 		onRespond={bench.respondToSuperAccess}
 	/>
 
-	{#if actionToast}
-		<div
-			class="fixed bottom-4 right-4 z-[70] max-w-sm rounded-lg border px-4 py-2.5 text-xs shadow-xl flex items-center gap-3 {actionToast.ok
-				? 'border-emerald-700/70 bg-emerald-950/90 text-emerald-200'
-				: 'border-rose-700/70 bg-rose-950/90 text-rose-200'}"
-		>
-			<span class="flex-1">{actionToast.message}</span>
-			<button
-				type="button"
-				onclick={() => (actionToast = null)}
-				class="text-zinc-400 hover:text-zinc-100 cursor-pointer"
-			>
-				✕
-			</button>
-		</div>
-	{/if}
+	<ToastHost />
 </div>

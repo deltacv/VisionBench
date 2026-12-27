@@ -314,8 +314,8 @@ class WorkspaceProjectStandardizationTest : StringSpec({
         val proj2 = File(root, "Proj2").apply { mkdirs() }
 
         val (koin, cleanup) = startTestKoin(proj1)
-        val loaderA = TestPluginLoader(PluginInfo("PlugA", "1.0", "AuthorA", "", "Dummy", "", false), hasSuperAccess = false)
-        val loaderB = TestPluginLoader(PluginInfo("PlugB", "1.0", "AuthorB", "", "Dummy", "", false), hasSuperAccess = false)
+        val loaderA = TestPluginLoader(PluginInfo("PlugA", "1.0", "AuthorA", "", "com.example.pluga.Dummy", "", false), hasSuperAccess = false)
+        val loaderB = TestPluginLoader(PluginInfo("PlugB", "1.0", "AuthorB", "", "com.example.plugb.Dummy", "", false), hasSuperAccess = false)
 
         try {
             val wm = koin.get<WorkspaceManager>()

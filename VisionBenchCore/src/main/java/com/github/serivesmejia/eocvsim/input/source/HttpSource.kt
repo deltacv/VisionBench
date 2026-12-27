@@ -57,26 +57,9 @@ class HttpSource @JvmOverloads constructor (
         get() = !isPaused && frameReady
 
     override fun init(): Boolean {
-        try {
-            camera = HttpCamera("eocvsim_http_source", url)
-        } catch (e: Exception) {
-            logger.error("Error while initializing HTTP camera", e)
-            return false
-        }
+        if (initialized) return false
 
-        try {
-            cvSink = CvSink("eocvsim_http_sink").also {
-                it.source = camera
-            }
-        } catch (e: Exception) {
-            logger.error("Error while setting up HTTP camera sink", e)
-            return false
-        }
-
-        val ok = cvSink!!.grabFrame(frontFrame, configManager.config.webcamOpenTimeoutSec)
-        if (ok == 0L || frontFrame.empty()) {
-            logger.error("Failed to grab frame from HTTP camera: ${cvSink!!.error}")
-            teardown()
+        if (!openStreamAndSink()) {
             return false
         }
 
@@ -88,13 +71,80 @@ class HttpSource @JvmOverloads constructor (
         return true
     }
 
+    private fun openStreamAndSink(): Boolean {
+        val openedCamera = try {
+            HttpCamera("eocvsim_http_source", url)
+        } catch (e: Exception) {
+            logger.error("Error while initializing HTTP camera", e)
+            return false
+        }
+        camera = openedCamera
+
+        val sink = try {
+            CvSink("eocvsim_http_sink").also {
+                it.source = openedCamera
+            }
+        } catch (e: Exception) {
+            logger.error("Error while setting up HTTP camera sink", e)
+            closeStreamAndSink()
+            return false
+        }
+        cvSink = sink
+
+        val ok = try {
+            sink.grabFrame(frontFrame, configManager.config.webcamOpenTimeoutSec)
+        } catch (e: Exception) {
+            logger.error("Error grabbing initial frame from HTTP camera", e)
+            0L
+        }
+        if (ok == 0L || frontFrame.empty()) {
+            logger.error("Failed to grab frame from HTTP camera: ${sink.error}")
+            closeStreamAndSink()
+            return false
+        }
+
+        return true
+    }
+
+    private fun closeStreamAndSink() {
+        runCatching { cvSink?.close() }
+        cvSink = null
+        runCatching { camera?.close() }
+        camera = null
+    }
+
     private fun startCaptureThread() {
         stopCapture = false
         captureThread = Thread({
+            var consecutiveFailures = 0
+            var reconnectAttempts = 0
+
             while (!stopCapture && initialized) {
-                val sink = cvSink ?: break
-                val ok = sink.grabFrame(grabFrame, configManager.config.webcamNewFrameTimeoutSec)
-                if (ok != 0L && !grabFrame.empty() && !isPaused) {
+                val sink = cvSink
+                if (sink == null) {
+                    if (!attemptReconnect(++reconnectAttempts)) break
+                    consecutiveFailures = 0
+                    reconnectAttempts = 0
+                    continue
+                }
+
+                val ok = try {
+                    sink.grabFrame(grabFrame, configManager.config.webcamNewFrameTimeoutSec)
+                } catch (e: Exception) {
+                    if (stopCapture || !initialized) break
+                    logger.warn("Error grabbing HTTP stream frame", e)
+                    0L
+                }
+                if (stopCapture || !initialized) break
+
+                if (isPaused) {
+                    consecutiveFailures = 0
+                    continue
+                }
+
+                if (ok != 0L && !grabFrame.empty()) {
+                    consecutiveFailures = 0
+                    reconnectAttempts = 0
                     synchronized(frameLock) {
                         val tmp = frontFrame
                         frontFrame = grabFrame
@@ -102,12 +152,47 @@ class HttpSource @JvmOverloads constructor (
                         capTimeNanos = System.nanoTime()
                         frameReady = true
                     }
+                } else {
+                    consecutiveFailures++
+                    if (consecutiveFailures >= 3) {
+                        logger.warn("HttpSource stream stalled or disconnected ({}), attempting recovery...", url)
+                        closeStreamAndSink()
+                        if (attemptReconnect(++reconnectAttempts)) {
+                            consecutiveFailures = 0
+                            reconnectAttempts = 0
+                        }
+                    }
                 }
             }
         }, "HttpSource-Capture").apply {
             isDaemon = true
             start()
         }
+    }
+
+    private fun attemptReconnect(attempt: Int): Boolean {
+        val backoffMs = (1000L * attempt.coerceAtMost(3))
+        try {
+            Thread.sleep(backoffMs)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return false
+        }
+        if (stopCapture || !initialized) return false
+
+        val ok = synchronized(frameLock) {
+            if (openStreamAndSink()) {
+                capTimeNanos = System.nanoTime()
+                frameReady = true
+                true
+            } else {
+                false
+            }
+        }
+        if (ok) {
+            logger.info("HttpSource recovered: {}", url)
+        }
+        return ok
     }
 
     override fun update(): Mat? {
@@ -143,12 +228,17 @@ class HttpSource @JvmOverloads constructor (
 
     private fun teardown() {
         stopCapture = true
-        captureThread?.interrupt()
-        cvSink?.close()
-        cvSink = null
-        camera?.close()
-        camera = null
+        val thread = captureThread
         captureThread = null
+        thread?.interrupt()
+        closeStreamAndSink()
+        if (thread != null && thread !== Thread.currentThread()) {
+            try {
+                thread.join(500)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     override fun internalCloneSource(): InputSource = HttpSource(url)

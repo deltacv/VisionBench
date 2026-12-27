@@ -89,7 +89,7 @@ nativeConfig.dependencies.add wpilibTools.deps.wpilibOpenCv(opencvVersion)
 
 dependencies {
     api project(':Common')
-    api project(':Vision')
+    api project(':FtcVision')
 
     api 'org.jetbrains.kotlin:kotlin-stdlib'
 

@@ -124,6 +124,10 @@ class VisionBenchServer(
             broadcastEvent("superAccessCheckPending", emptyMap<String, Any>())
         }
 
+        workspaceManager.setFileEditorDirtyListener { path, dirty ->
+            broadcastEvent("fileEditorDirty", mapOf("path" to path, "dirty" to dirty))
+        }
+
         onInitFinished {
             val poster = ServerMatPoster(port = mjpegPort)
             matPoster = poster
@@ -336,6 +340,7 @@ class VisionBenchServer(
 
     override fun close() {
         pluginManager.setSuperAccessActivityListener(null)
+        workspaceManager.setFileEditorDirtyListener(null)
         runCatching { app?.stop() }
         runCatching { ntBridge?.close() }
         runCatching { matPoster?.close() }

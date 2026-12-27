@@ -16,6 +16,9 @@ import org.deltacv.eocvsim.plugin.api.WorkspaceActionField
 import org.deltacv.eocvsim.plugin.api.WorkspaceActionInputs
 import org.deltacv.eocvsim.plugin.api.WorkspaceActionResult
 import org.deltacv.eocvsim.plugin.api.WorkspaceActionUploadedFile
+import org.deltacv.eocvsim.plugin.api.ConfigFieldSchema
+import org.deltacv.eocvsim.plugin.api.ConfigFieldType
+import org.deltacv.eocvsim.plugin.api.ConfigPathPickerMode
 import org.deltacv.eocvsim.sandbox.nio.SandboxFileSystem
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -49,6 +52,10 @@ class WorkspaceRoutes(
     override fun register(javalin: Javalin) {
         javalin.get("/api/workspace") { ctx ->
             ctx.json(buildWorkspacePayload())
+        }
+
+        javalin.get("/api/workspace/schema") { ctx ->
+            ctx.json(buildWorkspaceSchemaPayload())
         }
 
         javalin.post("/api/workspace/create") { ctx ->
@@ -439,6 +446,90 @@ class WorkspaceRoutes(
         cachedActionFsRoot = currentRoot
         return created
     }
+
+    private fun buildWorkspaceSchemaPayload(): Map<String, Any?> {
+        val baseFields = listOf(
+            ConfigFieldSchema(
+                key = "javaCompilationEnabled",
+                label = "Java Compilation",
+                description = "Compile and hot-reload Java pipelines inside this workspace.",
+                type = ConfigFieldType.BOOLEAN,
+                defaultValue = true
+            ),
+            ConfigFieldSchema(
+                key = "sourcesPath",
+                label = "Sources Path",
+                description = "Relative directory containing Java pipeline sources.",
+                type = ConfigFieldType.STRING,
+                defaultValue = ".",
+                pathPicker = ConfigPathPickerMode.DIR
+            ),
+            ConfigFieldSchema(
+                key = "resourcesPath",
+                label = "Resources Path",
+                description = "Relative directory for workspace resources.",
+                type = ConfigFieldType.STRING,
+                defaultValue = ".",
+                pathPicker = ConfigPathPickerMode.DIR
+            ),
+            ConfigFieldSchema(
+                key = "excludedPaths",
+                label = "Excluded Paths",
+                description = "Relative paths ignored during workspace indexing and compilation.",
+                type = ConfigFieldType.STRING_LIST,
+                defaultValue = emptyList<String>(),
+                placeholder = "e.g. build/ or scratch/",
+                pathPicker = ConfigPathPickerMode.ANY
+            ),
+            ConfigFieldSchema(
+                key = "excludedFileExtensions",
+                label = "Excluded File Extensions",
+                description = "File extensions skipped by the workspace loader (without leading dot).",
+                type = ConfigFieldType.STRING_LIST,
+                defaultValue = emptyList<String>(),
+                placeholder = "e.g. tmp, bak",
+                stripLeadingDot = true
+            )
+        )
+
+        val pluginSchemas = workspaceManager.registeredPluginConfigSchemas.mapValues { (_, s) ->
+            mapOf(
+                "title" to s.title,
+                "description" to s.description,
+                "fields" to s.fields.map(::serializeSchemaField),
+                "pathFields" to s.pathFields.map(::serializeSchemaField),
+                "settingFields" to s.settingFields.map(::serializeSchemaField)
+            )
+        }
+
+        return mapOf(
+            "title" to "Workspace Settings",
+            "subtitle" to "Project configuration backed by eocvsim_workspace.json.",
+            "hiddenKeys" to listOf("schemaVersion", "eocvSimVersion"),
+            "fields" to baseFields.map(::serializeSchemaField),
+            "pluginSchemas" to pluginSchemas
+        )
+    }
+
+    private fun serializeSchemaField(f: ConfigFieldSchema): Map<String, Any?> = mapOf(
+        "key" to f.key,
+        "label" to f.label,
+        "description" to f.description,
+        "type" to when (f.type) {
+            ConfigFieldType.BOOLEAN -> "boolean"
+            ConfigFieldType.STRING -> "string"
+            ConfigFieldType.NUMBER -> "number"
+            ConfigFieldType.STRING_LIST -> "string[]"
+        },
+        "defaultValue" to f.defaultValue,
+        "placeholder" to f.placeholder,
+        "stripLeadingDot" to f.stripLeadingDot,
+        "pathPicker" to when (f.pathPicker) {
+            ConfigPathPickerMode.DIR -> "dir"
+            ConfigPathPickerMode.ANY -> "any"
+            null -> null
+        }
+    )
 }
 
 internal fun extractActionRequest(

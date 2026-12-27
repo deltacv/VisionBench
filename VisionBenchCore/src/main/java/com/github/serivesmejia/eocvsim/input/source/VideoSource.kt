@@ -53,13 +53,13 @@ class VideoSource @JvmOverloads constructor(
 
     override fun init(): Boolean {
         if (initialized) return false
-        initialized = true
 
         video = VideoCapture()
         video!!.open(videoPath)
 
         if (!video!!.isOpened) {
             logger.error("Unable to open video $videoPath")
+            video = null
             return false
         }
 
@@ -72,6 +72,9 @@ class VideoSource @JvmOverloads constructor(
 
         if (newFrame.empty()) {
             logger.error("Unable to open video $videoPath, returned Mat was empty.")
+            newFrame.returnMat()
+            video?.release()
+            video = null
             return false
         }
 
@@ -82,6 +85,7 @@ class VideoSource @JvmOverloads constructor(
         newFrame.release()
         matRecycler!!.returnMat(newFrame)
 
+        initialized = true
         return true
     }
 

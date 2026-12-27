@@ -95,6 +95,60 @@ abstract class WorkspaceTemplateDescriptor {
     abstract fun extractTo(targetFs: SandboxFileSystem, config: WorkspaceConfigDraft): Boolean
 }
 
+enum class ConfigFieldType {
+    BOOLEAN,
+    STRING,
+    NUMBER,
+    STRING_LIST
+}
+
+enum class ConfigPathPickerMode {
+    DIR,
+    ANY
+}
+
+/**
+ * Generic schema metadata for a single configuration field.
+ */
+data class ConfigFieldSchema(
+    val key: String,
+    val label: String,
+    val description: String = "",
+    val type: ConfigFieldType = ConfigFieldType.STRING,
+    val defaultValue: Any? = null,
+    val placeholder: String? = null,
+    val stripLeadingDot: Boolean = false,
+    val pathPicker: ConfigPathPickerMode? = null
+)
+
+/**
+ * Generic schema section describing a group of configuration fields (including optional
+ * `paths` and `settings` subgroups).
+ */
+data class ConfigSectionSchema(
+    val title: String? = null,
+    val description: String? = null,
+    val fields: List<ConfigFieldSchema> = emptyList(),
+    val pathFields: List<ConfigFieldSchema> = emptyList(),
+    val settingFields: List<ConfigFieldSchema> = emptyList()
+)
+
+/**
+ * Registers an embedded interactive editor for specific file extensions in the web Code Editor.
+ * [onOpen] receives the workspace-relative file path and should return a [WorkspaceActionResult]
+ * whose `openUrl` points to the hosted editor base path (e.g. `/plugins/<author>/<plugin>/editor/`).
+ */
+data class WorkspaceFileEditorDescriptor(
+    val id: String,
+    val label: String,
+    val extensions: List<String>,
+    val onOpen: (relativePath: String) -> WorkspaceActionResult,
+    val onClose: ((relativePath: String) -> Unit)? = null,
+    val onSave: ((relativePath: String) -> WorkspaceActionResult)? = null,
+    val onDiscard: ((relativePath: String) -> Unit)? = null,
+    val isDirty: ((relativePath: String) -> Boolean)? = null
+)
+
 /**
  * Guard consulted before closing or switching away from the active project
  * while [projectFs] is still open.

@@ -134,8 +134,9 @@ open class FilePluginLoaderImpl(
 
         val description = pluginToml.getString("description")?.trim() ?: ""
         val superAccess = pluginToml.getBoolean("super-access") ?: false
+        val namespace = PluginInfo.deriveNamespace(pluginToml.getString("namespace"), main)
 
-        pluginInfo = PluginInfo(name, version, author, authorEmail, main, description, superAccess)
+        pluginInfo = PluginInfo(name, version, author, authorEmail, main, description, superAccess, namespace)
     }
 
     /**

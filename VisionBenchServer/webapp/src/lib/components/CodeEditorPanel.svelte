@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
 	import type * as Monaco from 'monaco-editor';
+	import WorkspaceConfigEditor from './WorkspaceConfigEditor.svelte';
+	import HostedCanvasEditor from './HostedCanvasEditor.svelte';
+	import { showToast } from '../toast.svelte';
 
 	interface EditorFileItem {
 		path: string;
@@ -74,8 +77,6 @@
 	let saving = $state(false);
 	let checking = $state(false);
 	let diagnostics = $state<DiagnosticItem[]>([]);
-	let errorMsg = $state<string | null>(null);
-	let statusMsg = $state<string | null>(null);
 
 	let creatingFile = $state(false);
 	let newFileDir = $state('');
@@ -99,6 +100,8 @@
 		confirmLabel: string;
 		destructive?: boolean;
 		onConfirm: () => Promise<void> | void;
+		secondaryLabel?: string;
+		onSecondary?: () => Promise<void> | void;
 	} | null>(null);
 	let confirmBusy = $state(false);
 	let lastWorkspaceName = $state<string | null>(null);
@@ -111,12 +114,63 @@
 	let diagTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const activeTab = $derived(activePath ? openTabs[activePath] ?? null : null);
-	const isDirty = $derived(
-		activeTab !== null && activeTab.currentContent !== activeTab.savedContent
+	interface FileHandlerInfo {
+		id: string;
+		label: string;
+		extensions: string[];
+	}
+
+	let fileHandlers = $state<FileHandlerInfo[]>([]);
+	let interactiveViewByPath = $state<Record<string, 'ui' | 'json'>>({});
+	let hostedEditorPath = $state<string | null>(null);
+	let hostedEditorBasePath = $state<string | null>(null);
+	let hostedDirtyByPath = $state<Record<string, boolean>>({});
+	let loadingHostedEditor = $state(false);
+	let hostedOpenToken = 0;
+
+	function findFileHandler(path: string | null): FileHandlerInfo | null {
+		if (!path) return null;
+		const dot = path.lastIndexOf('.');
+		if (dot < 0) return null;
+		const ext = path.slice(dot + 1).toLowerCase();
+		return fileHandlers.find((h) => h.extensions.includes(ext)) ?? null;
+	}
+
+	function isTabDirty(path: string): boolean {
+		const tab = openTabs[path];
+		if (tab && tab.currentContent !== tab.savedContent) return true;
+		return Boolean(hostedDirtyByPath[path]);
+	}
+
+	const isDirty = $derived(activePath !== null && isTabDirty(activePath));
+	const dirtyPaths = $derived(tabOrder.filter((p) => isTabDirty(p)));
+
+	const isWorkspaceConfigActive = $derived(
+		activePath === 'eocvsim_workspace.json' || Boolean(activePath?.endsWith('/eocvsim_workspace.json'))
 	);
-	const dirtyPaths = $derived(
-		tabOrder.filter((p) => openTabs[p] && openTabs[p].currentContent !== openTabs[p].savedContent)
+	const activeFileHandler = $derived(findFileHandler(activePath));
+	const hasInteractiveView = $derived(isWorkspaceConfigActive || activeFileHandler !== null);
+	const activeInteractiveMode = $derived(
+		activePath ? (interactiveViewByPath[activePath] ?? 'ui') : 'ui'
 	);
+
+	function updateWorkspaceConfigContent(nextJson: string) {
+		const tab = activeTab;
+		if (!tab) return;
+		if (tab.model.getValue() !== nextJson) {
+			tab.model.setValue(nextJson);
+		}
+	}
+
+	$effect(() => {
+		const path = activePath;
+		const handler = activeFileHandler;
+		const mode = activeInteractiveMode;
+		if (!path || !handler || mode !== 'ui') return;
+		if (hostedEditorPath !== path || !hostedEditorBasePath) {
+			openHostedEditor(path);
+		}
+	});
 	const errorCount = $derived(diagnostics.filter((d) => d.severity === 'error').length);
 	const warningCount = $derived(diagnostics.filter((d) => d.severity !== 'error').length);
 
@@ -259,9 +313,31 @@
 		return rows;
 	});
 
+	function handleHostedDirtyEvent(ev: Event) {
+		const detail = (ev as CustomEvent<{ path?: string; dirty?: boolean }>).detail;
+		if (!detail?.path) return;
+		hostedDirtyByPath = {
+			...hostedDirtyByPath,
+			[detail.path]: Boolean(detail.dirty)
+		};
+	}
+
+	function handleBeforeUnload(ev: BeforeUnloadEvent) {
+		if (dirtyPaths.length > 0) {
+			ev.preventDefault();
+			ev.returnValue = '';
+		}
+	}
+
 	onMount(() => {
 		lastWorkspaceName = workspaceName;
 		initEditor();
+		window.addEventListener('visionbench:fileEditorDirty', handleHostedDirtyEvent);
+		window.addEventListener('beforeunload', handleBeforeUnload);
+		return () => {
+			window.removeEventListener('visionbench:fileEditorDirty', handleHostedDirtyEvent);
+			window.removeEventListener('beforeunload', handleBeforeUnload);
+		};
 	});
 
 	onDestroy(() => {
@@ -291,6 +367,9 @@
 		if (diagTimer) {
 			clearTimeout(diagTimer);
 			diagTimer = null;
+		}
+		if (hostedEditorPath) {
+			closeHostedEditor(hostedEditorPath);
 		}
 		completionDisposable?.dispose();
 		completionDisposable = null;
@@ -612,10 +691,126 @@
 		if (!path) return 'plaintext';
 		if (path.endsWith('.java')) return 'java';
 		if (path.endsWith('.kt')) return 'kotlin';
-		if (path.endsWith('.json')) return 'json';
+		if (path.endsWith('.json') || path.endsWith('.paperproj')) return 'json';
 		if (path.endsWith('.xml')) return 'xml';
 		if (path.endsWith('.md')) return 'markdown';
 		return 'plaintext';
+	}
+
+	async function loadFileHandlers() {
+		try {
+			const res = await fetch('/api/editor/file-handlers');
+			if (res.ok) {
+				const data = await res.json();
+				fileHandlers = data.handlers ?? [];
+			}
+		} catch {
+			// Ignore transient errors
+		}
+	}
+
+	async function openHostedEditor(path: string) {
+		const token = ++hostedOpenToken;
+		loadingHostedEditor = true;
+		try {
+			const res = await fetch('/api/editor/file-handlers/open', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ path })
+			});
+			const data = await res.json().catch(() => ({}));
+			if (token !== hostedOpenToken || activePath !== path) return;
+			if (!res.ok || !data.basePath) {
+				showToast(data.error ?? `Failed to open ${path}`, 'error');
+				interactiveViewByPath = { ...interactiveViewByPath, [path]: 'json' };
+				return;
+			}
+			hostedEditorPath = path;
+			hostedEditorBasePath = data.basePath;
+			if (typeof data.dirty === 'boolean') {
+				hostedDirtyByPath = { ...hostedDirtyByPath, [path]: data.dirty };
+			}
+		} catch (err) {
+			if (token === hostedOpenToken) {
+				showToast(String(err), 'error');
+			}
+		} finally {
+			if (token === hostedOpenToken) {
+				loadingHostedEditor = false;
+			}
+		}
+	}
+
+	async function closeHostedEditor(path: string) {
+		if (hostedEditorPath === path) {
+			hostedEditorPath = null;
+			hostedEditorBasePath = null;
+		}
+		await fetch('/api/editor/file-handlers/close', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ path }),
+			keepalive: true
+		}).catch(() => {});
+	}
+
+	async function applyInteractiveViewMode(path: string, nextMode: 'ui' | 'json') {
+		interactiveViewByPath = { ...interactiveViewByPath, [path]: nextMode };
+		const tab = openTabs[path];
+		if (nextMode === 'json' && findFileHandler(path) && tab) {
+			const res = await fetch(`/api/editor/file?path=${encodeURIComponent(path)}`);
+			if (res.ok) {
+				const data = await res.json().catch(() => null);
+				if (data && typeof data.content === 'string' && tab.model.getValue() !== data.content) {
+					tab.model.setValue(data.content);
+					openTabs = {
+						...openTabs,
+						[path]: {
+							...tab,
+							savedContent: data.content,
+							currentContent: data.content
+						}
+					};
+				}
+			}
+		}
+	}
+
+	async function toggleInteractiveView() {
+		if (!activePath) return;
+		const path = activePath;
+		const tab = activeTab;
+		const nextMode: 'ui' | 'json' = activeInteractiveMode === 'ui' ? 'json' : 'ui';
+
+		if (nextMode === 'json' && activeFileHandler && (await checkHostedDirty(path))) {
+			promptUnsavedHostedSwitch(path, () => applyInteractiveViewMode(path, 'json'));
+			return;
+		}
+
+		if (nextMode === 'ui' && activeFileHandler && tab && tab.currentContent !== tab.savedContent) {
+			pendingConfirm = {
+				title: 'Unsaved Changes',
+				message: `"${tab.name}" has unsaved text changes. Save or discard before switching to Interactive View?`,
+				confirmLabel: 'Save & Switch',
+				secondaryLabel: 'Discard Changes',
+				onConfirm: async () => {
+					const ok = await saveFileTab(tab);
+					if (!ok) return;
+					await applyInteractiveViewMode(path, 'ui');
+				},
+				onSecondary: async () => {
+					tab.model.setValue(tab.savedContent);
+					openTabs = {
+						...openTabs,
+						[path]: { ...tab, currentContent: tab.savedContent }
+					};
+					await applyInteractiveViewMode(path, 'ui');
+				}
+			};
+			return;
+		}
+
+		await applyInteractiveViewMode(path, nextMode);
 	}
 
 	function expandAncestors(filePath: string) {
@@ -699,11 +894,11 @@
 
 	async function loadFiles() {
 		loadingFiles = true;
-		errorMsg = null;
 		try {
+			await loadFileHandlers();
 			const res = await fetch('/api/editor/files');
 			if (!res.ok) {
-				errorMsg = 'Failed to list workspace files';
+				showToast('Failed to list workspace files', 'error');
 				return;
 			}
 			const data = await res.json();
@@ -722,9 +917,44 @@
 		}
 	}
 
-	function switchToTab(path: string) {
+	async function discardHostedChanges(path: string) {
+		await fetch('/api/editor/file-handlers/discard', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ path })
+		}).catch(() => {});
+		hostedDirtyByPath = { ...hostedDirtyByPath, [path]: false };
+	}
+
+	function promptUnsavedHostedSwitch(currentPath: string, onProceed: () => Promise<void> | void) {
+		const currentTab = openTabs[currentPath];
+		const fileName = currentTab?.name ?? currentPath.split('/').pop() ?? currentPath;
+		pendingConfirm = {
+			title: 'Unsaved Changes',
+			message: `"${fileName}" has unsaved changes. Save or discard before leaving this tab?`,
+			confirmLabel: 'Save & Switch',
+			secondaryLabel: 'Discard Changes',
+			onConfirm: async () => {
+				if (currentTab) {
+					const ok = await saveFileTab(currentTab);
+					if (!ok) return;
+				}
+				await onProceed();
+			},
+			onSecondary: async () => {
+				await discardHostedChanges(currentPath);
+				await onProceed();
+			}
+		};
+	}
+
+	function performSwitchToTab(path: string) {
 		const nextTab = openTabs[path];
 		if (!nextTab || !editorInstance) return;
+
+		if (!path.endsWith('.java') && fileHandlers.length === 0) {
+			loadFileHandlers();
+		}
 
 		if (activePath && openTabs[activePath]) {
 			openTabs[activePath].viewState = editorInstance.saveViewState();
@@ -745,12 +975,42 @@
 		}
 	}
 
-	async function openFile(path: string) {
-		errorMsg = null;
-		statusMsg = null;
+	async function checkHostedDirty(path: string): Promise<boolean> {
+		if (hostedDirtyByPath[path]) return true;
+		if (!findFileHandler(path)) return false;
+		if ((interactiveViewByPath[path] ?? 'ui') !== 'ui' && hostedEditorPath !== path) return false;
+		try {
+			const res = await fetch(`/api/editor/file-handlers/dirty?path=${encodeURIComponent(path)}`);
+			if (!res.ok) return false;
+			const data = await res.json();
+			const dirty = Boolean(data.dirty);
+			if (dirty) {
+				hostedDirtyByPath = { ...hostedDirtyByPath, [path]: true };
+			}
+			return dirty;
+		} catch {
+			return false;
+		}
+	}
 
+	async function switchToTab(path: string) {
+		if (activePath && activePath !== path && (await checkHostedDirty(activePath))) {
+			promptUnsavedHostedSwitch(activePath, () => performSwitchToTab(path));
+			return;
+		}
+		performSwitchToTab(path);
+	}
+
+	async function openFile(path: string) {
+		if (activePath && activePath !== path && (await checkHostedDirty(activePath))) {
+			promptUnsavedHostedSwitch(activePath, () => openFile(path));
+			return;
+		}
+		if (!path.endsWith('.java') && fileHandlers.length === 0) {
+			await loadFileHandlers();
+		}
 		if (openTabs[path]) {
-			switchToTab(path);
+			performSwitchToTab(path);
 			return;
 		}
 
@@ -759,7 +1019,7 @@
 			const res = await fetch(`/api/editor/file?path=${encodeURIComponent(path)}`);
 			const data = await res.json().catch(() => ({}));
 			if (!res.ok) {
-				errorMsg = data.error ?? 'Failed to open file';
+				showToast(data.error ?? 'Failed to open file', 'error');
 				return;
 			}
 
@@ -785,23 +1045,25 @@
 			if (!tabOrder.includes(data.path)) {
 				tabOrder = [...tabOrder, data.path];
 			}
-			switchToTab(data.path);
+			performSwitchToTab(data.path);
 		} finally {
 			loadingFile = false;
 		}
 	}
 
-	function closeTab(path: string) {
+	function performCloseTab(path: string) {
 		const tab = openTabs[path];
 		if (!tab) return;
-		if (tab.currentContent !== tab.savedContent && !confirm(`Discard unsaved changes to ${tab.name}?`)) {
-			return;
-		}
 
 		const nextOrder = tabOrder.filter((p) => p !== path);
 		const { [path]: _removed, ...rest } = openTabs;
 		openTabs = rest;
 		tabOrder = nextOrder;
+
+		if (hostedDirtyByPath[path]) {
+			const { [path]: _d, ...restDirty } = hostedDirtyByPath;
+			hostedDirtyByPath = restDirty;
+		}
 
 		if (activePath === path) {
 			const fallback = nextOrder[nextOrder.length - 1] ?? null;
@@ -815,9 +1077,74 @@
 		}
 
 		tab.model.dispose();
+		if (hostedEditorPath === path) {
+			closeHostedEditor(path);
+		}
+	}
+
+	async function closeTab(path: string) {
+		const tab = openTabs[path];
+		if (!tab) return;
+		if (await checkHostedDirty(path)) {
+			pendingConfirm = {
+				title: 'Unsaved Changes',
+				message: `"${tab.name}" has unsaved changes. Save or discard before closing?`,
+				confirmLabel: 'Save & Close',
+				secondaryLabel: 'Discard Changes',
+				onConfirm: async () => {
+					const ok = await saveFileTab(tab);
+					if (ok) {
+						performCloseTab(path);
+					}
+				},
+				onSecondary: async () => {
+					await discardHostedChanges(path);
+					performCloseTab(path);
+				}
+			};
+			return;
+		}
+		if (tab.currentContent !== tab.savedContent && !confirm(`Discard unsaved changes to ${tab.name}?`)) {
+			return;
+		}
+		performCloseTab(path);
 	}
 
 	async function saveFileTab(tab: OpenTabState): Promise<boolean> {
+		const handler = findFileHandler(tab.path);
+		const mode = interactiveViewByPath[tab.path] ?? 'ui';
+		if (handler && (mode === 'ui' || hostedDirtyByPath[tab.path])) {
+			const res = await fetch('/api/editor/file-handlers/save', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ path: tab.path })
+			});
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				showToast(data.error ?? `Failed to save ${tab.name}`, 'error');
+				return false;
+			}
+			hostedDirtyByPath = { ...hostedDirtyByPath, [tab.path]: false };
+			const fileRes = await fetch(`/api/editor/file?path=${encodeURIComponent(tab.path)}`);
+			if (fileRes.ok) {
+				const fileData = await fileRes.json().catch(() => null);
+				if (fileData && typeof fileData.content === 'string') {
+					if (tab.model.getValue() !== fileData.content) {
+						tab.model.setValue(fileData.content);
+					}
+					openTabs = {
+						...openTabs,
+						[tab.path]: {
+							...tab,
+							savedContent: fileData.content,
+							currentContent: fileData.content
+						}
+					};
+				}
+			}
+			return true;
+		}
+
 		const res = await fetch('/api/editor/file', {
 			method: 'PUT',
 			headers: { 'Content-Type': 'application/json' },
@@ -825,7 +1152,7 @@
 		});
 		const data = await res.json().catch(() => ({}));
 		if (!res.ok) {
-			errorMsg = data.error ?? `Failed to save ${tab.name}`;
+			showToast(data.error ?? `Failed to save ${tab.name}`, 'error');
 			return false;
 		}
 		openTabs = {
@@ -839,11 +1166,9 @@
 		const tab = activeTab;
 		if (!tab || saving) return;
 		saving = true;
-		errorMsg = null;
-		statusMsg = null;
 		try {
 			if (!(await saveFileTab(tab))) return;
-			statusMsg = 'Saved & building...';
+			showToast(`Saved ${tab.name}`, 'success');
 			await runDiagnostics();
 			await onTriggerBuild();
 		} finally {
@@ -855,13 +1180,11 @@
 		const targets = dirtyPaths.map((p) => openTabs[p]).filter((t): t is OpenTabState => Boolean(t));
 		if (targets.length === 0 || saving) return;
 		saving = true;
-		errorMsg = null;
-		statusMsg = null;
 		try {
 			for (const tab of targets) {
 				if (!(await saveFileTab(tab))) return;
 			}
-			statusMsg = `Saved ${targets.length} file${targets.length === 1 ? '' : 's'} & building...`;
+			showToast(`Saved ${targets.length} file${targets.length === 1 ? '' : 's'}`, 'success');
 			await runDiagnostics();
 			await onTriggerBuild();
 		} finally {
@@ -874,12 +1197,11 @@
 		const name = newFileName.trim();
 		if (!name || name.includes('/') || name.includes('\\')) {
 			if (name.includes('/') || name.includes('\\')) {
-				errorMsg = 'Enter only the file name (create in a folder via right-click)';
+				showToast('Enter only the file name (create in a folder via right-click)', 'error');
 			}
 			return;
 		}
 		const target = newFileDir ? `${newFileDir}/${name}` : name;
-		errorMsg = null;
 		const res = await fetch('/api/editor/file/create', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -887,10 +1209,11 @@
 		});
 		const data = await res.json().catch(() => ({}));
 		if (!res.ok) {
-			errorMsg = data.error ?? 'Failed to create file';
+			showToast(data.error ?? 'Failed to create file', 'error');
 			return;
 		}
 		creatingFile = false;
+		showToast(`Created ${name}`, 'success');
 		await loadFiles();
 		await openFile(data.path);
 	}
@@ -908,13 +1231,14 @@
 				});
 				if (!res.ok) {
 					const data = await res.json().catch(() => ({}));
-					errorMsg = data.error ?? 'Failed to delete file';
+					showToast(data.error ?? 'Failed to delete file', 'error');
 					return;
 				}
 				if (openTabs[path]) {
 					openTabs[path].currentContent = openTabs[path].savedContent;
 					closeTab(path);
 				}
+				showToast(`Deleted ${name}`, 'success');
 				await loadFiles();
 			}
 		};
@@ -923,11 +1247,9 @@
 	function startRename(path: string) {
 		renamingPath = path;
 		renameValue = path.split('/').pop() ?? path;
-		errorMsg = null;
 	}
 
 	async function executeMoveOrRename(fromPath: string, toPath: string) {
-		errorMsg = null;
 		const res = await fetch('/api/editor/file/rename', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -935,7 +1257,7 @@
 		});
 		const data = await res.json().catch(() => ({}));
 		if (!res.ok) {
-			errorMsg = data.error ?? 'Failed to move/rename file';
+			showToast(data.error ?? 'Failed to move/rename file', 'error');
 			return;
 		}
 		const finalTo: string = data.toPath ?? toPath;
@@ -978,7 +1300,7 @@
 		const newName = renameValue.trim();
 		if (!newName || newName.includes('/') || newName.includes('\\')) {
 			if (newName.includes('/') || newName.includes('\\')) {
-				errorMsg = 'Use drag & drop to move files between folders';
+				showToast('Use drag & drop to move files between folders', 'error');
 			}
 			renamingPath = null;
 			return;
@@ -1353,7 +1675,7 @@
 						{@const tab = openTabs[path]}
 						{#if tab}
 							{@const isTabActive = path === activePath}
-							{@const tabDirty = tab.currentContent !== tab.savedContent}
+							{@const tabDirty = isTabDirty(path)}
 							<div
 								class="group flex items-center gap-1.5 border-r border-zinc-800/80 px-3 py-1.5 text-xs shrink-0 transition {isTabActive
 									? 'bg-[#1e1e1e] text-zinc-100 border-t-2 border-t-sky-500'
@@ -1389,10 +1711,22 @@
 				</div>
 
 				<div class="shrink-0 flex items-center gap-2 px-2.5 py-1 border-l border-zinc-800/80">
-					{#if errorMsg}
-						<span class="text-[11px] text-rose-400 max-w-[200px] truncate" title={errorMsg}>{errorMsg}</span>
-					{:else if statusMsg}
-						<span class="text-[11px] text-emerald-400">{statusMsg}</span>
+					{#if hasInteractiveView}
+						<button
+							type="button"
+							onclick={toggleInteractiveView}
+							title={activeInteractiveMode === 'ui'
+								? 'Switch to raw text view'
+								: 'Switch to interactive view'}
+							class="inline-grid items-center rounded border border-zinc-700/80 bg-zinc-900 px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800 transition cursor-pointer"
+						>
+							<span class="col-start-1 row-start-1 text-center {activeInteractiveMode === 'ui' ? '' : 'invisible'}">
+								Text View
+							</span>
+							<span class="col-start-1 row-start-1 text-center {activeInteractiveMode === 'json' ? '' : 'invisible'}">
+								Interactive View
+							</span>
+						</button>
 					{/if}
 					<button
 						type="button"
@@ -1410,20 +1744,38 @@
 						title="Save all modified files and build (Ctrl+Shift+S)"
 						class="rounded bg-sky-600 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-sky-500 disabled:opacity-40 cursor-pointer"
 					>
-						Save All{dirtyPaths.length > 0 ? ` (${dirtyPaths.length})` : ''}
+						Save All
 					</button>
 				</div>
 			</div>
 
 			<div class="flex-1 relative min-h-0 bg-[#1e1e1e]">
 				{#if loadingFile}
-					<div class="absolute inset-0 z-10 flex items-center justify-center bg-zinc-950/60 text-xs text-zinc-400">
+					<div class="absolute inset-0 z-20 flex items-center justify-center bg-zinc-950/60 text-xs text-zinc-400">
 						Loading file...
 					</div>
 				{/if}
 				{#if !activePath && !loadingFile}
 					<div class="absolute inset-0 flex items-center justify-center text-xs text-zinc-500">
 						Select or create a file to start editing.
+					</div>
+				{/if}
+				{#if isWorkspaceConfigActive && activeInteractiveMode === 'ui' && activeTab}
+					<div class="absolute inset-0 z-10">
+						<WorkspaceConfigEditor
+							content={activeTab.currentContent}
+							onChange={updateWorkspaceConfigContent}
+						/>
+					</div>
+				{:else if activeFileHandler && activeInteractiveMode === 'ui' && activePath}
+					<div class="absolute inset-0 z-10 bg-[#1e1e1e]">
+						{#if loadingHostedEditor || hostedEditorPath !== activePath || !hostedEditorBasePath}
+							<div class="w-full h-full flex items-center justify-center text-xs text-zinc-400">
+								Starting {activeFileHandler.label}...
+							</div>
+						{:else}
+							<HostedCanvasEditor basePath={hostedEditorBasePath} />
+						{/if}
 					</div>
 				{/if}
 				<div bind:this={editorContainer} class="w-full h-full"></div>
@@ -1667,6 +2019,25 @@
 				>
 					Cancel
 				</button>
+				{#if pendingConfirm.secondaryLabel && pendingConfirm.onSecondary}
+					<button
+						type="button"
+						disabled={confirmBusy}
+						onclick={async () => {
+							if (!pendingConfirm?.onSecondary) return;
+							confirmBusy = true;
+							try {
+								await pendingConfirm.onSecondary();
+								pendingConfirm = null;
+							} finally {
+								confirmBusy = false;
+							}
+						}}
+						class="rounded-lg border border-rose-800/70 bg-rose-950/60 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/70 cursor-pointer disabled:opacity-50"
+					>
+						{pendingConfirm.secondaryLabel}
+					</button>
+				{/if}
 				<button
 					type="button"
 					disabled={confirmBusy}

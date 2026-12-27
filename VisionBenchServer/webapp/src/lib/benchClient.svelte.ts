@@ -6,6 +6,7 @@ import type {
 	TunableFieldInfo,
 	WorkspaceData
 } from './types';
+import { showToast } from './toast.svelte';
 
 export function createBenchClient() {
 	let status = $state<Status | null>(null);
@@ -26,7 +27,7 @@ export function createBenchClient() {
 			const res = await fetch('/api/superaccess/pending');
 			if (res.ok) {
 				const data = await res.json();
-				pendingSuperAccessPrompts = data.prompts ?? [];
+				pendingSuperAccessPrompts = Array.isArray(data) ? data : (data.prompts ?? []);
 			}
 		} catch {
 			// Ignore transient poll errors
@@ -51,6 +52,7 @@ export function createBenchClient() {
 			fetch('/api/tunables'),
 			fetch('/api/workspace')
 		]);
+		pollSuperAccessDaemon();
 		if (statusRes.ok) {
 			const s: Status = await statusRes.json();
 			status = s;
@@ -83,6 +85,10 @@ export function createBenchClient() {
 	function connectWebSocket() {
 		const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 		const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+
+		ws.onopen = () => {
+			pollSuperAccessDaemon();
+		};
 
 		ws.onmessage = (ev) => {
 			const msg = JSON.parse(ev.data);
@@ -122,14 +128,37 @@ export function createBenchClient() {
 				case 'superAccessCheckPending':
 					pollSuperAccessDaemon();
 					break;
+				case 'fileEditorDirty':
+					if (typeof window !== 'undefined' && msg.data?.path) {
+						window.dispatchEvent(
+							new CustomEvent('visionbench:fileEditorDirty', { detail: msg.data })
+						);
+					}
+					break;
 				case 'tunablesUpdated':
 					tunables = msg.data.fields ?? [];
 					break;
 				case 'buildStart':
 					if (status) status = { ...status, buildRunning: true };
+					showToast('Building workspace...', 'info', {
+						key: 'workspace-build',
+						durationMs: 0,
+						spinning: true
+					});
 					break;
 				case 'buildEnd':
 					if (status) status = { ...status, buildRunning: false };
+					if (msg.data?.status === 'SUCCESS') {
+						showToast('Build succeeded', 'success', {
+							key: 'workspace-build',
+							durationMs: 3200
+						});
+					} else if (msg.data?.status === 'FAILED') {
+						showToast('Build failed — check diagnostics', 'error', {
+							key: 'workspace-build',
+							durationMs: 6000
+						});
+					}
 					break;
 			}
 		};

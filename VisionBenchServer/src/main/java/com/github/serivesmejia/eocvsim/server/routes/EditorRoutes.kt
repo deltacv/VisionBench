@@ -29,7 +29,7 @@ class EditorRoutes(
     private companion object {
         val IGNORED_DIRS = setOf(".git", ".gradle", ".idea", "build", "out", "bin")
         val TEXT_EXTENSIONS = setOf(
-            "java", "kt", "gradle", "json", "xml", "md", "txt", "properties", "yml", "yaml"
+            "java", "kt", "gradle", "json", "xml", "md", "txt", "properties", "yml", "yaml", "paperproj"
         )
     }
 
@@ -219,6 +219,99 @@ class EditorRoutes(
                 workspaceDir = workspaceManager.workspaceFile.canonicalFile
             )
             ctx.json(mapOf("candidates" to candidates))
+        }
+
+        javalin.get("/api/editor/file-handlers") { ctx ->
+            val handlers = workspaceManager.registeredFileEditors.map { editor ->
+                mapOf(
+                    "id" to editor.id,
+                    "label" to editor.label,
+                    "extensions" to editor.extensions.map { it.trimStart('.').lowercase() }
+                )
+            }
+            ctx.json(mapOf("handlers" to handlers))
+        }
+
+        javalin.post("/api/editor/file-handlers/open") { ctx ->
+            val body = mapper.readTree(ctx.body())
+            val relPath = body.get("path")?.asText()?.trim()?.replace('\\', '/')?.trimStart('/').orEmpty()
+            if (relPath.isEmpty() || resolveSafeFile(relPath) == null) {
+                ctx.status(400).json(mapOf("error" to "Invalid file path"))
+                return@post
+            }
+            val editor = workspaceManager.findFileEditorForPath(relPath)
+            if (editor == null) {
+                ctx.status(404).json(mapOf("error" to "No interactive editor registered for $relPath"))
+                return@post
+            }
+            val result = editor.onOpen(relPath)
+            if (!result.success) {
+                ctx.status(500).json(mapOf("error" to (result.message ?: "Failed to open $relPath")))
+                return@post
+            }
+            ctx.json(
+                mapOf(
+                    "ok" to true,
+                    "id" to editor.id,
+                    "label" to editor.label,
+                    "basePath" to result.openUrl,
+                    "dirty" to (editor.isDirty?.invoke(relPath) ?: false),
+                    "message" to result.message
+                )
+            )
+        }
+
+        javalin.get("/api/editor/file-handlers/dirty") { ctx ->
+            val relPath = ctx.queryParam("path")?.trim()?.replace('\\', '/')?.trimStart('/').orEmpty()
+            if (relPath.isEmpty()) {
+                ctx.json(mapOf("dirty" to false))
+                return@get
+            }
+            val editor = workspaceManager.findFileEditorForPath(relPath)
+            ctx.json(mapOf("dirty" to (editor?.isDirty?.invoke(relPath) ?: false)))
+        }
+
+        javalin.post("/api/editor/file-handlers/save") { ctx ->
+            val body = mapper.readTree(ctx.body())
+            val relPath = body.get("path")?.asText()?.trim()?.replace('\\', '/')?.trimStart('/').orEmpty()
+            if (relPath.isEmpty() || resolveSafeFile(relPath) == null) {
+                ctx.status(400).json(mapOf("error" to "Invalid file path"))
+                return@post
+            }
+            val editor = workspaceManager.findFileEditorForPath(relPath)
+            if (editor == null) {
+                ctx.status(404).json(mapOf("error" to "No interactive editor registered for $relPath"))
+                return@post
+            }
+            val onSave = editor.onSave
+            if (onSave == null) {
+                ctx.status(400).json(mapOf("error" to "Interactive editor '${editor.label}' does not support saving"))
+                return@post
+            }
+            val result = onSave(relPath)
+            if (!result.success) {
+                ctx.status(500).json(mapOf("error" to (result.message ?: "Failed to save $relPath")))
+                return@post
+            }
+            ctx.json(mapOf("ok" to true, "message" to result.message))
+        }
+
+        javalin.post("/api/editor/file-handlers/discard") { ctx ->
+            val body = if (ctx.body().isNotBlank()) mapper.readTree(ctx.body()) else null
+            val relPath = body?.get("path")?.asText()?.trim()?.replace('\\', '/')?.trimStart('/').orEmpty()
+            if (relPath.isNotEmpty()) {
+                workspaceManager.findFileEditorForPath(relPath)?.onDiscard?.invoke(relPath)
+            }
+            ctx.json(mapOf("ok" to true))
+        }
+
+        javalin.post("/api/editor/file-handlers/close") { ctx ->
+            val body = if (ctx.body().isNotBlank()) mapper.readTree(ctx.body()) else null
+            val relPath = body?.get("path")?.asText()?.trim()?.replace('\\', '/')?.trimStart('/').orEmpty()
+            if (relPath.isNotEmpty()) {
+                workspaceManager.findFileEditorForPath(relPath)?.onClose?.invoke(relPath)
+            }
+            ctx.json(mapOf("ok" to true))
         }
     }
 

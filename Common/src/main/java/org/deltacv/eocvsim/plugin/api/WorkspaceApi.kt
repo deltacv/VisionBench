@@ -94,6 +94,21 @@ abstract class WorkspaceApi(owner: EOCVSimPlugin) : Api(owner) {
     /** Unregisters a previously registered close guard. */
     abstract fun unregisterCloseGuard(guard: WorkspaceCloseGuard)
 
+    /** Registers UI schema metadata for the owning plugin's `eocvsim_workspace.json` section. */
+    open fun registerConfigSchema(schema: ConfigSectionSchema) {}
+
+    /** Unregisters any previously registered config schema for the owning plugin. */
+    open fun unregisterConfigSchema() {}
+
+    /** Registers an embedded interactive editor for specific file extensions in the web Code Editor. */
+    open fun registerFileEditor(editor: WorkspaceFileEditorDescriptor) {}
+
+    /** Unregisters a previously registered file editor by [editorId]. */
+    open fun unregisterFileEditor(editorId: String) {}
+
+    /** Notifies the host (e.g. web UI) that an interactive file editor's dirty/unsaved state changed. */
+    open fun notifyFileEditorDirtyChanged(relativePath: String, dirty: Boolean) {}
+
     // =====================================================================
     // Privileged host-path operations (require SuperAccess)
     // =====================================================================

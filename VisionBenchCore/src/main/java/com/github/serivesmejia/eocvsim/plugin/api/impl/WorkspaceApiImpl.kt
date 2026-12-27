@@ -9,11 +9,13 @@ import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import com.github.serivesmejia.eocvsim.util.event.EventListenerId
 import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import org.deltacv.eocvsim.plugin.EOCVSimPlugin
+import org.deltacv.eocvsim.plugin.api.ConfigSectionSchema
 import org.deltacv.eocvsim.plugin.api.HookApi
 import org.deltacv.eocvsim.plugin.api.PluginWorkspaceConfig
 import org.deltacv.eocvsim.plugin.api.WorkspaceActionDescriptor
 import org.deltacv.eocvsim.plugin.api.WorkspaceApi
 import org.deltacv.eocvsim.plugin.api.WorkspaceCloseGuard
+import org.deltacv.eocvsim.plugin.api.WorkspaceFileEditorDescriptor
 import org.deltacv.eocvsim.plugin.api.WorkspaceTemplateDescriptor
 import org.deltacv.eocvsim.plugin.exception.EOCVSimApiException
 import org.deltacv.eocvsim.sandbox.nio.SandboxFileSystem
@@ -37,10 +39,9 @@ class WorkspaceApiImpl(
     }
 
     private val pluginNamespace: String = runCatching {
-        val info = owner.context.loader.pluginInfo
-        "${info.author}:${info.name}".trim()
+        owner.context.loader.pluginInfo.namespace
     }.getOrElse {
-        owner::class.java.name
+        owner::class.java.packageName.ifBlank { owner::class.java.name }
     }
 
     private val fsLock = Any()
@@ -49,6 +50,7 @@ class WorkspaceApiImpl(
 
     private val ownedTemplateIds = CopyOnWriteArrayList<String>()
     private val ownedActionIds = CopyOnWriteArrayList<String>()
+    private val ownedFileEditorIds = CopyOnWriteArrayList<String>()
     private val ownedCloseGuards = CopyOnWriteArrayList<Pair<WorkspaceCloseGuard, WorkspaceCloseGuard>>()
 
     @Volatile
@@ -222,6 +224,33 @@ class WorkspaceApiImpl(
         internalWorkspaceManager.unregisterCloseGuard(pair.second)
     }
 
+    override fun registerConfigSchema(schema: ConfigSectionSchema) = apiImpl {
+        internalWorkspaceManager.registerPluginConfigSchema(pluginNamespace, schema)
+    }
+
+    override fun unregisterConfigSchema() = apiImpl {
+        internalWorkspaceManager.unregisterPluginConfigSchema(pluginNamespace)
+    }
+
+    override fun registerFileEditor(editor: WorkspaceFileEditorDescriptor) = apiImpl {
+        internalWorkspaceManager.registerFileEditor(editor)
+        if (!ownedFileEditorIds.contains(editor.id)) {
+            ownedFileEditorIds.add(editor.id)
+        }
+        Unit
+    }
+
+    override fun unregisterFileEditor(editorId: String) = apiImpl {
+        if (ownedFileEditorIds.remove(editorId)) {
+            internalWorkspaceManager.unregisterFileEditor(editorId)
+        }
+        Unit
+    }
+
+    override fun notifyFileEditorDirtyChanged(relativePath: String, dirty: Boolean) = apiImpl {
+        internalWorkspaceManager.notifyFileEditorDirtyChanged(relativePath, dirty)
+    }
+
     // =====================================================================
     // Privileged host operations (require SuperAccess)
     // =====================================================================
@@ -263,10 +292,17 @@ class WorkspaceApiImpl(
         }
         ownedActionIds.clear()
 
+        for (editorId in ownedFileEditorIds) {
+            internalWorkspaceManager.unregisterFileEditor(editorId)
+        }
+        ownedFileEditorIds.clear()
+
         for ((_, internalGuard) in ownedCloseGuards) {
             internalWorkspaceManager.unregisterCloseGuard(internalGuard)
         }
         ownedCloseGuards.clear()
+
+        internalWorkspaceManager.unregisterPluginConfigSchema(pluginNamespace)
     }
 
     private fun getOrCreateProjectFsLocked(): SandboxFileSystem {

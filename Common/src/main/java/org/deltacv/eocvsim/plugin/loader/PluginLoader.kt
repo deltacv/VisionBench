@@ -35,7 +35,14 @@ data class PluginInfo(
     val main: String,
     val description: String,
     val superAccess: Boolean,
+    val namespace: String = deriveNamespace(null, main),
 ) {
+
+    init {
+        require(NAMESPACE_REGEX.matches(namespace)) {
+            "Invalid plugin namespace '$namespace': only lowercase a-z, 0-9, and '.' are allowed"
+        }
+    }
 
     /** Human-readable name including version */
     val nameWithVersion = "$name v$version"
@@ -44,6 +51,34 @@ data class PluginInfo(
     val nameWithVersionAndAuthor = "$name v$version by $author"
 
     companion object {
+        val NAMESPACE_REGEX = Regex("^[a-z0-9]+(\\.[a-z0-9]+)*$")
+
+        fun deriveNamespace(explicit: String?, main: String): String {
+            val trimmed = explicit?.trim()?.takeIf { it.isNotEmpty() }
+            if (trimmed != null) {
+                if (!NAMESPACE_REGEX.matches(trimmed)) {
+                    throw InvalidPluginException(
+                        "Invalid plugin namespace '$trimmed': only lowercase a-z, 0-9, and '.' are allowed"
+                    )
+                }
+                return trimmed
+            }
+
+            val lastDot = main.lastIndexOf('.')
+            val rawPackage = if (lastDot > 0) main.substring(0, lastDot) else main
+            val normalized = rawPackage
+                .lowercase(java.util.Locale.ROOT)
+                .replace(Regex("[^a-z0-9.]"), "")
+                .replace(Regex("\\.+"), ".")
+                .trim('.')
+
+            if (normalized.isEmpty() || !NAMESPACE_REGEX.matches(normalized)) {
+                throw InvalidPluginException(
+                    "Could not derive a valid lowercase namespace from main class '$main'"
+                )
+            }
+            return normalized
+        }
 
         /**
          * Parses and validates plugin metadata from a TOML file.
@@ -68,6 +103,7 @@ data class PluginInfo(
 
             val description = pluginToml.getString("description")?.trim() ?: ""
             val superAccess = pluginToml.getBoolean("super-access") ?: false
+            val namespace = deriveNamespace(pluginToml.getString("namespace"), main)
 
             return PluginInfo(
                 name,
@@ -76,17 +112,18 @@ data class PluginInfo(
                 authorEmail,
                 main,
                 description,
-                superAccess
+                superAccess,
+                namespace
             )
         }
     }
 
     /**
-     * Stable hash derived from the plugin name and author.
+     * Stable hash derived from the plugin namespace.
      *
      * Used to uniquely identify a plugin across reloads.
      */
-    fun hash() = "$name[13mck]$author".hashString
+    fun hash() = namespace.hashString
 }
 
 /**

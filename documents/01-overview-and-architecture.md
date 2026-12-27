@@ -58,7 +58,7 @@ Examples include:
 - serialization helpers,
 - shared pipeline metadata and calculations.
 
-### `Vision/`
+### `FtcVision/`
 
 This module is responsible for the OpenCV rendering pipeline and GUI adapter layer. It wraps lower-level OpenCV drawing and Java Swing display concerns into a desktop-friendly viewport implementation. Most of the actual visible rendering and FPS overlay logic lives here.
 

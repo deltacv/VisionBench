@@ -4,7 +4,8 @@ java {
     }
 }
 
-def isGitHubPackagesPublish = gradle.startParameter.taskNames.any { it.contains("GitHubPackages") }
+def useLowercaseCoords = gradle.startParameter.taskNames.any { it.contains("GitHubPackages") } ||
+        project.hasProperty("lowercaseCoords")
 
 tasks.withType(Sign).configureEach {
     // Disable signing unless explicitly enabled AND not publishing to Maven Local or GitHub Packages
@@ -12,14 +13,14 @@ tasks.withType(Sign).configureEach {
             project.findProperty("RELEASE_SIGNING_ENABLED")?.toBoolean() ?: false
 
     enabled = releaseSigningEnabled &&
-            !isGitHubPackagesPublish &&
+            !gradle.startParameter.taskNames.any { it.contains("GitHubPackages") } &&
             !gradle.startParameter.taskNames.any {
                 it.contains("publishToMavenLocal")
             }
 }
 
 plugins.withId("com.vanniktech.maven.publish") {
-    if (isGitHubPackagesPublish) {
+    if (useLowercaseCoords) {
         // GitHub Packages Maven requires lowercase groupId and artifactId (returns 422 otherwise)
         mavenPublishing {
             coordinates(

@@ -6,7 +6,7 @@ Quick orientation:
 
 - `VisionBench/` contains the main app runtime, workspace tooling, configuration, GUI, plugins, and pipeline orchestration.
 - `Common/` contains shared lifecycle/orchestration utilities, event handling, and cross-cutting runtime helpers.
-- `Vision/` contains the rendering, camera compatibility, and FTC/OpenCV compatibility layer used to display and process frames.
+- `FtcVision/` contains the rendering, camera compatibility, and FTC/OpenCV compatibility layer used to display and process frames.
 - `TeamCode/` contains sample FTC-style pipelines and example code.
 
 For deeper architecture and subsystem details, start from the documentation index:

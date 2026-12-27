@@ -93,12 +93,23 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
     private val configLock = Any()
 
     private val actionOwners = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val pluginConfigSchemas = java.util.concurrent.ConcurrentHashMap<String, org.deltacv.eocvsim.plugin.api.ConfigSectionSchema>()
+    private val fileEditorEntries = CopyOnWriteArrayList<org.deltacv.eocvsim.plugin.api.WorkspaceFileEditorDescriptor>()
+
+    @Volatile
+    private var fileEditorDirtyListener: ((String, Boolean) -> Unit)? = null
 
     val registeredTemplates: List<WorkspaceTemplateDescriptor>
         get() = templateEntries.map { it.descriptor }
 
     val registeredActions: List<WorkspaceActionDescriptor>
         get() = actionEntries.toList()
+
+    val registeredPluginConfigSchemas: Map<String, org.deltacv.eocvsim.plugin.api.ConfigSectionSchema>
+        get() = pluginConfigSchemas.toMap()
+
+    val registeredFileEditors: List<org.deltacv.eocvsim.plugin.api.WorkspaceFileEditorDescriptor>
+        get() = fileEditorEntries.toList()
 
     fun actionOwnerName(actionId: String): String? = actionOwners[actionId]
 
@@ -444,6 +455,50 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
 
     fun unregisterCloseGuard(guard: WorkspaceCloseGuard) {
         closeGuardEntries.remove(guard)
+    }
+
+    fun registerPluginConfigSchema(
+        pluginId: String,
+        schema: org.deltacv.eocvsim.plugin.api.ConfigSectionSchema
+    ) {
+        require(pluginId.isNotBlank()) { "Plugin id must not be blank" }
+        pluginConfigSchemas[pluginId] = schema
+    }
+
+    fun unregisterPluginConfigSchema(pluginId: String) {
+        pluginConfigSchemas.remove(pluginId)
+    }
+
+    fun registerFileEditor(editor: org.deltacv.eocvsim.plugin.api.WorkspaceFileEditorDescriptor) {
+        require(editor.id.isNotBlank()) { "File editor id must not be blank" }
+        require(editor.extensions.isNotEmpty()) { "File editor must declare at least one extension" }
+        synchronized(fileEditorEntries) {
+            fileEditorEntries.removeIf { it.id == editor.id }
+            fileEditorEntries.add(editor)
+        }
+    }
+
+    fun unregisterFileEditor(editorId: String) {
+        synchronized(fileEditorEntries) {
+            fileEditorEntries.removeIf { it.id == editorId }
+        }
+    }
+
+    fun findFileEditorForPath(relativePath: String): org.deltacv.eocvsim.plugin.api.WorkspaceFileEditorDescriptor? {
+        val ext = relativePath.substringAfterLast('.', "").lowercase()
+        if (ext.isEmpty()) return null
+        return fileEditorEntries.firstOrNull { desc ->
+            desc.extensions.any { it.trimStart('.').lowercase() == ext }
+        }
+    }
+
+    fun setFileEditorDirtyListener(listener: ((String, Boolean) -> Unit)?) {
+        fileEditorDirtyListener = listener
+    }
+
+    fun notifyFileEditorDirtyChanged(relativePath: String, dirty: Boolean) {
+        val normalized = relativePath.replace('\\', '/').trimStart('/')
+        fileEditorDirtyListener?.invoke(normalized, dirty)
     }
 
     /**

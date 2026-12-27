@@ -1,8 +1,8 @@
-# Vision and Common libraries
+# FtcVision and Common libraries
 
 ## Purpose of the shared layers
 
-The `Common` and `Vision` modules are the underlying infrastructure that gives the app its modularity and runtime flexibility. Together, they separate the high-level application logic from the lower-level concerns of lifecycle coordination, image rendering, and OpenCV integration.
+The `Common` and `FtcVision` modules are the underlying infrastructure that gives the app its modularity and runtime flexibility. Together, they separate the high-level application logic from the lower-level concerns of lifecycle coordination, image rendering, and OpenCV integration.
 
 The subprojects are important because they let the app be built as a layered system rather than a single giant package with all behaviors tied together.
 
@@ -31,9 +31,9 @@ The Common layer also includes general-purpose support for logging, serializatio
 
 For a deeper look at the runtime infrastructure itself, see [10-runtime-utilities.md](./10-runtime-utilities.md). That companion guide focuses on the most important cross-cutting abstractions: the event system, lifecycle orchestration, and utility classes that support startup and runtime coordination.
 
-## `Vision` module: rendering and display adaptation
+## `FtcVision` module: rendering and display adaptation
 
-The Vision module is the part of the project that bridges OpenCV and the Swing desktop app. It is where the simulator translates the live Mat pipeline output into something the user can see and interpret visually.
+The FtcVision module is the part of the project that bridges OpenCV and the Swing desktop app. It is where the simulator translates the live Mat pipeline output into something the user can see and interpret visually.
 
 In practice, the module is bigger than a simple Swing helper. It includes the compatibility layer that lets EOCV-Sim mimic FTC camera APIs, a desktop viewport layer for rendering frames, and a source abstraction for webcam or image-backed inputs. The result is a system that feels like a real FTC camera pipeline but runs on a desktop JVM.
 
@@ -48,9 +48,9 @@ Important classes include:
 - `VisionPortalImpl.java` — compatibility shim for FTC `VisionPortal` usage
 - `VisionProcessor.java` and related FTC wrappers — processor APIs simulated in the desktop runtime
 
-### The bigger scope of the `Vision` module
+### The bigger scope of the `FtcVision` module
 
-The `Vision` module is not just “browser-like display code.” It is effectively the app’s compatibility and rendering backbone. It has three distinct responsibilities:
+The `FtcVision` module is not just “browser-like display code.” It is effectively the app’s compatibility and rendering backbone. It has three distinct responsibilities:
 
 1. display and paint an image stream to a Swing-based viewport,
 2. emulate FTC/OpenCV camera and processor abstractions so user code can be written in a familiar API,
@@ -104,7 +104,7 @@ This is a very desktop-native implementation of the same general idea found in A
 
 ### Source abstraction: `VisionSource`, `VisionSourceBase`, and `FrameReceiver`
 
-The desktop motion picture side of the Vision module is not just a viewport. It also exposes a generalized camera-source abstraction for image acquisition.
+The desktop motion picture side of the FtcVision module is not just a viewport. It also exposes a generalized camera-source abstraction for image acquisition.
 
 The key pieces are:
 
@@ -143,7 +143,7 @@ This class is critical because it lets EOCV-Sim mimic the same camera lifecycle 
 
 The pipeline created here is a `TimestampedOpenCvPipeline`, which is a variant of the standard pipeline that carries capture timestamps. This matches FTC’s real-time processing model more closely than a plain `OpenCvPipeline` and is part of the reason these pipelines feel familiar even when they run on a desktop app.
 
-This is a major part of the Vision module’s hidden work: it is not just presenting images, but preserving the FTC API surface so user code is minimally disrupted when moved from robot hardware to the simulator.
+This is a major part of the FtcVision module’s hidden work: it is not just presenting images, but preserving the FTC API surface so user code is minimally disrupted when moved from robot hardware to the simulator.
 
 ### `VisionProcessor` ecosystem and AprilTag support
 
@@ -171,7 +171,7 @@ The result is a hybrid architecture:
 
 ### Why this layer is more than a UI wrapper
 
-The Vision module is important because it is the place where EOCV-Sim solves the hardest compatibility problem: how to run FTC-oriented vision code on a desktop app without changing the user-facing API.
+The FtcVision module is important because it is the place where EOCV-Sim solves the hardest compatibility problem: how to run FTC-oriented vision code on a desktop app without changing the user-facing API.
 
 That is why the project can offer:
 
@@ -188,7 +188,7 @@ The layer is therefore not a cosmetic visualizer. It is one of the central runti
 The separation is intentional:
 
 - `Common` = shared operational infrastructure
-- `Vision` = display and OpenCV adaptation layer
+- `FtcVision` = display and OpenCV adaptation layer
 - `VisionBench` = app-level runtime, config, GUI, workspace, and pipeline orchestration
 
 This arrangement keeps the code easier to maintain and lets each subsystem specialize in what it does best.
@@ -206,4 +206,4 @@ It enables the project to support:
 
 ## Summary
 
-The `Common` and `Vision` modules are the reusable foundation of the simulator. They provide the runtime scaffolding and rendering layer that make the higher-level desktop app possible. Without these layers, the rest of the codebase would be much harder to maintain and considerably less modular.
+The `Common` and `FtcVision` modules are the reusable foundation of the simulator. They provide the runtime scaffolding and rendering layer that make the higher-level desktop app possible. Without these layers, the rest of the codebase would be much harder to maintain and considerably less modular.
