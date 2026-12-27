@@ -1,3 +1,12 @@
+export interface PipelineControlInfo {
+	ownerNamespace: string;
+	ownerLabel: string;
+	reason: string;
+	ttlMs: number;
+	expiresAtMs: number;
+	canRelease: boolean;
+}
+
 export interface Status {
 	version: string;
 	mjpegPort: number;
@@ -10,6 +19,7 @@ export interface Status {
 	fps: number;
 	pipelineMs: number;
 	overheadMs: number;
+	pipelineControl?: PipelineControlInfo | null;
 }
 
 export interface PipelineActionInfo {

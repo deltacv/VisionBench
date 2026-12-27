@@ -249,11 +249,13 @@
 							activeSource={bench.status?.activeSource ?? ''}
 							pipelines={bench.pipelines}
 							activePipelineIndex={bench.status?.activePipelineIndex ?? -1}
+							pipelineControl={bench.status?.pipelineControl ?? null}
 							workspaceActions={bench.workspace?.actions ?? []}
 							onSelectSource={bench.selectSource}
 							onDeleteSource={bench.deleteSource}
 							onOpenCreateSource={() => (showCreateSource = true)}
 							onSelectPipeline={bench.selectPipeline}
+							onReleasePipelineControl={bench.releasePipelineControl}
 							onTriggerPipelineAction={triggerPipelineAction}
 							onTriggerWorkspaceAction={triggerWorkspaceAction}
 							onEditPipeline={(name) => {

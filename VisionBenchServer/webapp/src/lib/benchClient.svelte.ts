@@ -113,6 +113,14 @@ export function createBenchClient() {
 						};
 					}
 					break;
+				case 'pipelineControlChange':
+					if (status) {
+						status = {
+							...status,
+							pipelineControl: msg.data?.control ?? null
+						};
+					}
+					break;
 				case 'pipelineListRefresh':
 					fetch('/api/pipelines')
 						.then((r) => r.json())
@@ -205,6 +213,10 @@ export function createBenchClient() {
 		});
 	}
 
+	async function releasePipelineControl() {
+		await fetch('/api/pipelines/control/release', { method: 'POST' });
+	}
+
 	async function triggerBuild() {
 		await fetch('/api/workspace/build', { method: 'POST' });
 	}
@@ -287,6 +299,7 @@ export function createBenchClient() {
 		deleteSource,
 		togglePause,
 		toggleOverlay,
+		releasePipelineControl,
 		triggerBuild,
 		executeWorkspaceAction,
 		executePipelineAction,

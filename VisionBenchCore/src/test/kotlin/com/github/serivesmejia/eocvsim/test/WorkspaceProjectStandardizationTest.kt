@@ -422,4 +422,59 @@ class WorkspaceProjectStandardizationTest : StringSpec({
             root.deleteRecursively()
         }
     }
+
+    "PipelineControlHandle enforces exclusive control, renews watchdog, expires on timeout, and releases on disableApi" {
+        val root = Files.createTempDirectory("visionbench-pctl-test").toFile()
+        val (koin, cleanup) = startTestKoin(root)
+        val loader = TestPluginLoader(
+            PluginInfo("PlugCtl", "1.0", "AuthorCtl", "", "org.example.ctl.Dummy", "", false),
+            hasSuperAccess = false
+        )
+
+        try {
+            val pm = koin.get<PipelineManager>()
+            val (_, api) = loader.createAndBind()
+            val pApi = api.pipelineManagerApi
+
+            var releaseCallbackHits = 0
+            val handle = pApi.acquirePipelineControl(
+                reason = "Live Previz",
+                ttlMs = 600L,
+                onReleaseRequested = { releaseCallbackHits++ }
+            )
+
+            handle.isActive shouldBe true
+            val info = pm.activeControlInfo
+            info?.ownerNamespace shouldBe "com.github.serivesmejia.eocvsim.test"
+            info?.reason shouldBe "Live Previz"
+
+            // Renew keeps lease alive past initial TTL
+            runBlocking { delay(350) }
+            handle.renew()
+            runBlocking { delay(350) }
+            pm.activeControlInfo?.ownerNamespace shouldBe "com.github.serivesmejia.eocvsim.test"
+
+            // Letting watchdog expire without renew releases the lock
+            runBlocking { delay(700) }
+            pm.activeControlInfo shouldBe null
+            handle.isActive shouldBe false
+
+            // Re-acquire and release via host (invokes callback)
+            pApi.acquirePipelineControl(reason = "Live Previz 2", ttlMs = 2000L, onReleaseRequested = { releaseCallbackHits++ })
+            pm.releaseControl(invokeCallback = true) shouldBe true
+            releaseCallbackHits shouldBe 1
+            pm.activeControlInfo shouldBe null
+
+            // Re-acquire and disable API -> releases automatically
+            val handle3 = pApi.acquirePipelineControl(reason = "Live Previz 3", ttlMs = 2000L)
+            pm.activeControlInfo?.ownerNamespace shouldBe "com.github.serivesmejia.eocvsim.test"
+            ApiDisabler.disableApis(api)
+            pm.activeControlInfo shouldBe null
+            handle3.isActive shouldBe false
+        } finally {
+            loader.kill()
+            cleanup()
+            root.deleteRecursively()
+        }
+    }
 })

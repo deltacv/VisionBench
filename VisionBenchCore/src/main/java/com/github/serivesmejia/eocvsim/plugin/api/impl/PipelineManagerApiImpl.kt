@@ -36,6 +36,19 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
     private val ownedPipelines = CopyOnWriteArrayList<Pair<Class<*>, com.github.serivesmejia.eocvsim.pipeline.PipelineSource>>()
     private val ownedInstantiators = CopyOnWriteArrayList<Pair<Class<*>, PipelineInstantiator>>()
     private val ownedActionClasses = CopyOnWriteArrayList<Class<*>>()
+    private val ownedControlHandles = CopyOnWriteArrayList<PipelineControlHandle>()
+
+    private val pluginNamespace: String = runCatching {
+        owner.context.loader.pluginInfo.namespace
+    }.getOrElse {
+        owner::class.java.packageName.ifBlank { owner::class.java.name }
+    }
+
+    private val pluginDefaultLabel: String = runCatching {
+        owner.context.loader.pluginInfo.name
+    }.getOrElse {
+        ownerName
+    }
 
     override val onPipelineListRefreshHook by apiField { EventHandlerHookApiImpl(owner, internalPipelineManager.onPipelineListRefresh) }
 
@@ -182,6 +195,31 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
         internalPipelineManager.getPipelineAction(pipelineClass)
     }
 
+    override val activePipelineControl: PipelineControlInfo? by liveApiField {
+        internalPipelineManager.activeControlInfo
+    }
+
+    override fun acquirePipelineControl(
+        reason: String,
+        label: String?,
+        ttlMs: Long,
+        onReleaseRequested: (() -> Unit)?
+    ): PipelineControlHandle = apiImpl {
+        val handle = internalPipelineManager.acquireControl(
+            ownerNamespace = pluginNamespace,
+            ownerLabel = label?.takeIf { it.isNotBlank() } ?: pluginDefaultLabel,
+            reason = reason,
+            ttlMs = ttlMs,
+            onReleaseRequested = onReleaseRequested
+        )
+        ownedControlHandles.add(handle)
+        handle
+    }
+
+    override fun releasePipelineControl(): Boolean = apiImpl {
+        internalPipelineManager.releaseControl(invokeCallback = true)
+    }
+
     override fun pollStatistics() = apiImpl {
         val stats = internalPipelineManager.pipelineStatisticsCalculator
 
@@ -217,6 +255,11 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
             internalPipelineManager.removePipelineAction(clazz)
         }
         ownedActionClasses.clear()
+
+        for (handle in ownedControlHandles) {
+            runCatching { handle.release() }
+        }
+        ownedControlHandles.clear()
 
         if (removedAnyPipeline) {
             internalPipelineManager.onPipelineListRefresh.run()

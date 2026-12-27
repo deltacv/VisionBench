@@ -102,6 +102,134 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     @JvmField
     val onResume = EventHandler("OnPipelineResume")
 
+    @JvmField
+    val onPipelineControlChange = EventHandler("OnPipelineControlChange")
+
+    private data class ControlLease(
+        val ownerNamespace: String,
+        val ownerLabel: String,
+        val reason: String,
+        val ttlMs: Long,
+        val token: String,
+        @Volatile var lastRenewedMs: Long,
+        val onReleaseRequested: (() -> Unit)?
+    )
+
+    private val controlLock = Any()
+
+    @Volatile
+    private var activeControlLease: ControlLease? = null
+
+    val activeControlInfo: PipelineManagerApi.PipelineControlInfo?
+        get() {
+            checkControlWatchdog()
+            return activeControlLease?.let {
+                PipelineManagerApi.PipelineControlInfo(
+                    ownerNamespace = it.ownerNamespace,
+                    ownerLabel = it.ownerLabel,
+                    reason = it.reason,
+                    ttlMs = it.ttlMs,
+                    expiresAtMs = it.lastRenewedMs + it.ttlMs,
+                    canRelease = it.onReleaseRequested != null
+                )
+            }
+        }
+
+    fun checkControlWatchdog() {
+        val expired: ControlLease? = synchronized(controlLock) {
+            val lease = activeControlLease ?: return@synchronized null
+            if (System.currentTimeMillis() - lease.lastRenewedMs > lease.ttlMs) {
+                activeControlLease = null
+                lease
+            } else {
+                null
+            }
+        }
+        if (expired != null) {
+            logger.warn(
+                "Pipeline control lease for '{}' ({}) expired after {}ms watchdog timeout",
+                expired.ownerLabel,
+                expired.ownerNamespace,
+                expired.ttlMs
+            )
+            onPipelineControlChange.run()
+        }
+    }
+
+    fun acquireControl(
+        ownerNamespace: String,
+        ownerLabel: String,
+        reason: String,
+        ttlMs: Long = 5000L,
+        onReleaseRequested: (() -> Unit)? = null
+    ): PipelineManagerApi.PipelineControlHandle {
+        val effectiveTtl = ttlMs.coerceAtLeast(500L)
+        val token = java.util.UUID.randomUUID().toString()
+        val prevCallback: (() -> Unit)? = synchronized(controlLock) {
+            val prev = activeControlLease
+            activeControlLease = ControlLease(
+                ownerNamespace = ownerNamespace,
+                ownerLabel = ownerLabel,
+                reason = reason,
+                ttlMs = effectiveTtl,
+                token = token,
+                lastRenewedMs = System.currentTimeMillis(),
+                onReleaseRequested = onReleaseRequested
+            )
+            if (prev != null && prev.ownerNamespace != ownerNamespace) prev.onReleaseRequested else null
+        }
+        prevCallback?.let { runCatching { it.invoke() } }
+        onPipelineControlChange.run()
+
+        return object : PipelineManagerApi.PipelineControlHandle {
+            override val isActive: Boolean
+                get() {
+                    checkControlWatchdog()
+                    return activeControlLease?.token == token
+                }
+
+            override fun renew() {
+                synchronized(controlLock) {
+                    val lease = activeControlLease
+                    if (lease != null && lease.token == token) {
+                        lease.lastRenewedMs = System.currentTimeMillis()
+                    }
+                }
+            }
+
+            override fun release() {
+                val released = synchronized(controlLock) {
+                    if (activeControlLease?.token == token) {
+                        activeControlLease = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (released) {
+                    onPipelineControlChange.run()
+                }
+            }
+        }
+    }
+
+    fun releaseControl(invokeCallback: Boolean = true): Boolean {
+        val lease = synchronized(controlLock) {
+            val current = activeControlLease ?: return false
+            activeControlLease = null
+            current
+        }
+        onPipelineControlChange.run()
+        if (invokeCallback) {
+            lease.onReleaseRequested?.let { cb ->
+                runCatching { cb.invoke() }.onFailure {
+                    logger.warn("Error in pipeline control onReleaseRequested callback", it)
+                }
+            }
+        }
+        return true
+    }
+
     val onPipelineOutputRequested = EventHandler("OnPipelineOutputRequested")
     val onPipelineIndexSelected = EventHandler("OnPipelineIndexSelected")
     val onFrameExport = ParamEventHandler<Map<String, FrameContext.ExportedValue>>("OnFrameExport")
@@ -307,6 +435,7 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     private val pipelineInputMat by lazy { Mat() }
 
     override suspend fun run() {
+        checkControlWatchdog()
         val telemetry = currentTelemetry
         onUpdate.run()
 
@@ -695,7 +824,7 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
 
         setPaused(false)
 
-        if (configManager.config.pauseOnImages && pauseOnImages) {
+        if (configManager.config.pauseOnImages && pauseOnImages && activeControlInfo == null) {
             inputSourceManager.pauseIfImageTwoFrames()
         }
 
@@ -772,6 +901,11 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
      * not in the requested pipeline right now.
      */
     fun changePipeline(index: Int?) {
+        val ctrl = activeControlInfo
+        if (ctrl != null) {
+            logger.warn("Ignoring changePipeline($index) while pipeline is controlled by ${ctrl.ownerLabel} (${ctrl.ownerNamespace})")
+            return
+        }
         if (index == currentPipelineIndex) return
         forceChangePipeline(index)
     }
@@ -845,6 +979,9 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     }
 
     fun setPaused(paused: Boolean, pauseReason: PauseReason = PauseReason.USER_REQUESTED) {
+        if (paused && pauseReason == PauseReason.IMAGE_ONE_ANALYSIS && activeControlInfo != null) {
+            return
+        }
         this.paused = paused
 
         logger.info("${if (paused) "Paused" else "Resumed"} pipeline execution (reason: $pauseReason)")
@@ -865,6 +1002,9 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     }
 
     fun reloadPipelineByName() {
+        if (activeControlInfo != null) {
+            return
+        }
         for ((i, pipeline) in pipelines.withIndex()) {
             if (pipeline.clazz.name == currentPipelineData?.clazz?.name && pipeline.source == currentPipelineData?.source) {
                 forceChangePipeline(i, true)

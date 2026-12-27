@@ -200,6 +200,11 @@ class VisionBenchServer(
                 "name" to pipelineManager.currentPipelineName
             ))
         }
+        pipelineManager.onPipelineControlChange {
+            broadcastEvent("pipelineControlChange", mapOf(
+                "control" to serializePipelineControl(pipelineManager.activeControlInfo)
+            ))
+        }
         pipelineManager.onPause {
             broadcastEvent("status", buildStatusSnapshot())
         }
@@ -258,8 +263,22 @@ class VisionBenchServer(
         "buildRunning" to pipelineManager.compiledPipelineManager.isBuildRunning,
         "fps" to stats.avgFps,
         "pipelineMs" to stats.avgPipelineTime,
-        "overheadMs" to stats.avgOverheadTime
+        "overheadMs" to stats.avgOverheadTime,
+        "pipelineControl" to serializePipelineControl(pipelineManager.activeControlInfo)
     )
+
+    private fun serializePipelineControl(
+        info: org.deltacv.eocvsim.plugin.api.PipelineManagerApi.PipelineControlInfo?
+    ): Map<String, Any?>? = info?.let {
+        mapOf(
+            "ownerNamespace" to it.ownerNamespace,
+            "ownerLabel" to it.ownerLabel,
+            "reason" to it.reason,
+            "ttlMs" to it.ttlMs,
+            "expiresAtMs" to it.expiresAtMs,
+            "canRelease" to it.canRelease
+        )
+    }
 
     private fun isSuperAccessClientAllowed(ctx: io.javalin.http.Context): Boolean {
         if (remoteOnlySuperAccess) {

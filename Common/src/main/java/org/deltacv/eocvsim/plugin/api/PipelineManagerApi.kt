@@ -260,7 +260,49 @@ abstract class PipelineManagerApi(owner: EOCVSimPlugin) : Api(owner) {
      */
     abstract fun getPipelineAction(pipelineClass: Class<*>): PipelineActionDescriptor?
 
+    /**
+     * Currently active exclusive pipeline control lease, if any.
+     */
+    abstract val activePipelineControl: PipelineControlInfo?
+
+    /**
+     * Acquires an exclusive watchdog-backed lease over pipeline selection.
+     * The caller must periodically call [PipelineControlHandle.renew] before [ttlMs]
+     * elapses, or the host will automatically expire and release the lease.
+     *
+     * Note: `ownerNamespace` (and default `ownerLabel` when [label] is null) are
+     * inferred automatically by the host from the calling plugin's metadata.
+     */
+    abstract fun acquirePipelineControl(
+        reason: String,
+        label: String? = null,
+        ttlMs: Long = 5000L,
+        onReleaseRequested: (() -> Unit)? = null
+    ): PipelineControlHandle
+
+    /**
+     * Releases the active pipeline control lease (if any), invoking its
+     * `onReleaseRequested` callback.
+     */
+    abstract fun releasePipelineControl(): Boolean
+
     abstract fun pollStatistics(): Statistics
+
+    data class PipelineControlInfo(
+        val ownerNamespace: String,
+        val ownerLabel: String,
+        val reason: String,
+        val ttlMs: Long,
+        val expiresAtMs: Long,
+        val canRelease: Boolean
+    )
+
+    interface PipelineControlHandle : AutoCloseable {
+        val isActive: Boolean
+        fun renew()
+        fun release()
+        override fun close() = release()
+    }
 
     /**
      * Contextual action displayed for a plugin-managed pipeline.

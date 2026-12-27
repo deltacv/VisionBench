@@ -63,6 +63,17 @@ class PipelineRoutes(
         }
 
         javalin.post("/api/pipelines/select") { ctx ->
+            val ctrl = pipelineManager.activeControlInfo
+            if (ctrl != null) {
+                ctx.status(409).json(
+                    mapOf(
+                        "error" to "Pipeline is controlled by ${ctrl.ownerLabel} (${ctrl.reason})",
+                        "control" to ctrl
+                    )
+                )
+                return@post
+            }
+
             val body = mapper.readTree(ctx.body())
             val index = if (body.has("index")) {
                 body.get("index").asInt()
@@ -97,6 +108,11 @@ class PipelineRoutes(
         javalin.post("/api/pipelines/resume") { ctx ->
             onMainLoop.once { pipelineManager.setPaused(false) }
             ctx.json(mapOf("ok" to true, "paused" to false))
+        }
+
+        javalin.post("/api/pipelines/control/release") { ctx ->
+            val released = pipelineManager.releaseControl(invokeCallback = true)
+            ctx.json(mapOf("ok" to true, "released" to released))
         }
 
         javalin.post("/api/pipelines/action") { ctx ->

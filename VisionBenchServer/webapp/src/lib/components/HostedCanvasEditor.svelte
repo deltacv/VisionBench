@@ -7,6 +7,7 @@
 		basePath: string;
 	} = $props();
 
+	let containerEl: HTMLDivElement | undefined = $state();
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let filePicker: HTMLInputElement | undefined = $state();
 	let statusText = $state<string | null>('Connecting...');
@@ -85,12 +86,13 @@
 
 	$effect(() => {
 		const bp = normalizeBasePath(basePath);
+		const targetContainer = containerEl;
 		const targetCanvas = canvas;
 		const targetPicker = filePicker;
-		if (!bp || !targetCanvas || !targetPicker) return;
+		if (!bp || !targetContainer || !targetCanvas || !targetPicker) return;
 
 		cleanupActive?.();
-		cleanupActive = mountSession(bp, targetCanvas, targetPicker);
+		cleanupActive = mountSession(bp, targetContainer, targetCanvas, targetPicker);
 
 		return () => {
 			cleanupActive?.();
@@ -105,6 +107,7 @@
 
 	function mountSession(
 		bp: string,
+		targetContainer: HTMLDivElement,
 		targetCanvas: HTMLCanvasElement,
 		targetPicker: HTMLInputElement
 	): () => void {
@@ -114,6 +117,8 @@
 		let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 		let pointerMoveRaf = 0;
 		let pendingPointerMove: { x: number; y: number } | null = null;
+		let lastSentSizeKey = '';
+		let lastMismatchSyncAt = 0;
 
 		let webglRenderer: WebGlRendererInstance | null = null;
 		let ctx: CanvasRenderingContext2D | null = null;
@@ -129,14 +134,58 @@
 			}
 		}
 
-		function updateCanvasBackingSize(cssWidth: number, cssHeight: number, dpr: number) {
+		function getClampedDpr() {
+			return Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
+		}
+
+		function computeAutoUiScale(cssWidth: number, cssHeight: number): number {
+			const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+			if (isCoarsePointer) return 1.0;
+			if (cssWidth < 640 || cssHeight < 420) return 0.8;
+			const screenMax = Math.max(window.screen?.width ?? cssWidth, window.screen?.height ?? cssHeight);
+			if (screenMax >= 1920) return 0.82;
+			if (screenMax >= 1280) return 0.85;
+			return 0.9;
+		}
+
+		let currentUiScale = 1.0;
+
+		function updateCanvasPresentationSize(cssWidth: number, cssHeight: number, dpr: number) {
 			const clampedDpr = Math.min(Math.max(dpr || 1, 1), 2);
-			const w = Math.max(1, Math.round(cssWidth * clampedDpr));
-			const h = Math.max(1, Math.round(cssHeight * clampedDpr));
+			const cssW = Math.max(1, Math.round(cssWidth));
+			const cssH = Math.max(1, Math.round(cssHeight));
+			const w = Math.max(1, Math.round(cssW * clampedDpr));
+			const h = Math.max(1, Math.round(cssH * clampedDpr));
+			const cssWStr = `${cssW}px`;
+			const cssHStr = `${cssH}px`;
+			if (targetCanvas.style.width !== cssWStr) targetCanvas.style.width = cssWStr;
+			if (targetCanvas.style.height !== cssHStr) targetCanvas.style.height = cssHStr;
 			if (targetCanvas.width !== w || targetCanvas.height !== h) {
 				targetCanvas.width = w;
 				targetCanvas.height = h;
 			}
+		}
+
+		function sendResizeIfNeeded(force = false) {
+			if (disposed || !ws || ws.readyState !== WebSocket.OPEN) return;
+			const rect = targetContainer.getBoundingClientRect();
+			const cssW = Math.round(rect.width);
+			const cssH = Math.round(rect.height);
+			if (cssW <= 0 || cssH <= 0) return;
+			const uiScale = computeAutoUiScale(cssW, cssH);
+			currentUiScale = uiScale;
+			const logicalW = Math.max(1, Math.round(cssW / uiScale));
+			const logicalH = Math.max(1, Math.round(cssH / uiScale));
+			const dpr = getClampedDpr();
+			const key = `${logicalW}x${logicalH}@${dpr}:${uiScale}`;
+			if (!force && key === lastSentSizeKey) return;
+			lastSentSizeKey = key;
+			sendJson({
+				type: 'resize',
+				width: logicalW,
+				height: logicalH,
+				dpr
+			});
 		}
 
 		async function decodeFrame(jpegView: Uint8Array) {
@@ -176,6 +225,11 @@
 						frameImage.close();
 						break;
 					}
+					const dpr = getClampedDpr();
+					const cssW = Math.max(1, Math.round(w / dpr));
+					const cssH = Math.max(1, Math.round(h / dpr));
+					if (targetCanvas.style.width !== `${cssW}px`) targetCanvas.style.width = `${cssW}px`;
+					if (targetCanvas.style.height !== `${cssH}px`) targetCanvas.style.height = `${cssH}px`;
 					if (targetCanvas.width !== w || targetCanvas.height !== h) {
 						targetCanvas.width = w;
 						targetCanvas.height = h;
@@ -195,6 +249,33 @@
 			const type = new DataView(arrayBuffer, 0, 1).getUint8(0);
 
 			if (type === 0x02 && webglRenderer) {
+				if (arrayBuffer.byteLength >= 25) {
+					const view = new DataView(arrayBuffer);
+					const displaySizeX = Math.round(view.getFloat32(17, false));
+					const displaySizeY = Math.round(view.getFloat32(21, false));
+					if (displaySizeX > 0 && displaySizeY > 0) {
+						const snappedCssW = Math.max(1, Math.round(displaySizeX * currentUiScale));
+						const snappedCssH = Math.max(1, Math.round(displaySizeY * currentUiScale));
+						updateCanvasPresentationSize(snappedCssW, snappedCssH, getClampedDpr());
+						const rect = targetContainer.getBoundingClientRect();
+						const targetCssW = Math.round(rect.width);
+						const targetCssH = Math.round(rect.height);
+						if (targetCssW > 0 && targetCssH > 0) {
+							const expectedLogicalW = Math.max(1, Math.round(targetCssW / currentUiScale));
+							const expectedLogicalH = Math.max(1, Math.round(targetCssH / currentUiScale));
+							if (
+								Math.abs(displaySizeX - expectedLogicalW) > 2 ||
+								Math.abs(displaySizeY - expectedLogicalH) > 2
+							) {
+								const now = performance.now();
+								if (now - lastMismatchSyncAt > 300) {
+									lastMismatchSyncAt = now;
+									sendResizeIfNeeded(true);
+								}
+							}
+						}
+					}
+				}
 				const frameId = webglRenderer.renderDrawData(arrayBuffer);
 				sendJson({ type: 'frameAck', frameId: Number(frameId) });
 				return;
@@ -251,6 +332,7 @@
 							ctx = targetCanvas.getContext('2d', { alpha: false });
 						}
 					}
+					sendResizeIfNeeded(false);
 					break;
 				case 'cursor':
 					targetCanvas.style.cursor = (msg.shape as string) || 'default';
@@ -347,16 +429,22 @@
 						return;
 					}
 					statusText = null;
-					const rect = targetCanvas.getBoundingClientRect();
-					const w = rect.width > 0 ? rect.width : 800;
-					const h = rect.height > 0 ? rect.height : 600;
-					const dpr = window.devicePixelRatio || 1;
-					updateCanvasBackingSize(w, h, dpr);
+					lastSentSizeKey = '';
+					const rect = targetContainer.getBoundingClientRect();
+					const w = rect.width > 0 ? Math.round(rect.width) : 800;
+					const h = rect.height > 0 ? Math.round(rect.height) : 600;
+					const uiScale = computeAutoUiScale(w, h);
+					currentUiScale = uiScale;
+					const logicalW = Math.max(1, Math.round(w / uiScale));
+					const logicalH = Math.max(1, Math.round(h / uiScale));
+					const dpr = getClampedDpr();
+					updateCanvasPresentationSize(w, h, dpr);
+					lastSentSizeKey = `${logicalW}x${logicalH}@${dpr}:${uiScale}`;
 					sendJson({
 						type: 'hello',
 						protocolVersion: 1,
-						width: Math.max(1, Math.round(w)),
-						height: Math.max(1, Math.round(h)),
+						width: logicalW,
+						height: logicalH,
 						dpr,
 						preferredRenderMode: probeWebGl2Support() ? 'webgl' : 'jpeg',
 						configJson: getCookie(CONFIG_COOKIE_NAME)
@@ -404,18 +492,11 @@
 				if (width <= 0 || height <= 0) continue;
 				if (resizeTimer) clearTimeout(resizeTimer);
 				resizeTimer = setTimeout(() => {
-					const dpr = window.devicePixelRatio || 1;
-					updateCanvasBackingSize(width, height, dpr);
-					sendJson({
-						type: 'resize',
-						width: Math.round(width),
-						height: Math.round(height),
-						dpr
-					});
+					sendResizeIfNeeded(false);
 				}, 80);
 			}
 		});
-		resizeObserver.observe(targetCanvas);
+		resizeObserver.observe(targetContainer);
 
 		function mapMouseButton(btn: number) {
 			if (btn === 0) return 0;
@@ -437,7 +518,10 @@
 
 		const onPointerMove = (e: PointerEvent) => {
 			const rect = targetCanvas.getBoundingClientRect();
-			pendingPointerMove = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+			pendingPointerMove = {
+				x: (e.clientX - rect.left) / currentUiScale,
+				y: (e.clientY - rect.top) / currentUiScale
+			};
 			if (!pointerMoveRaf) {
 				pointerMoveRaf = requestAnimationFrame(() => {
 					pointerMoveRaf = 0;
@@ -453,7 +537,10 @@
 			targetCanvas.focus();
 			targetCanvas.setPointerCapture(e.pointerId);
 			const rect = targetCanvas.getBoundingClientRect();
-			pendingPointerMove = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+			pendingPointerMove = {
+				x: (e.clientX - rect.left) / currentUiScale,
+				y: (e.clientY - rect.top) / currentUiScale
+			};
 			flushPointerMoveImmediate();
 			sendJson({ type: 'mouseButton', button: mapMouseButton(e.button), down: true });
 		};
@@ -596,11 +683,11 @@
 	}
 </script>
 
-<div class="relative w-full h-full bg-[#1e1e1e] overflow-hidden">
+<div bind:this={containerEl} class="relative w-full h-full bg-[#1e1e1e] overflow-hidden">
 	<canvas
 		bind:this={canvas}
 		tabindex="0"
-		class="w-full h-full block outline-none"
+		class="block outline-none"
 	></canvas>
 	<input bind:this={filePicker} type="file" class="hidden" />
 	{#if statusText}
