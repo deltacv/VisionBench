@@ -39,6 +39,12 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
 
     val sourceSelectorLabel = JLabel("Sources")
 
+    private val filterField = JTextField().apply {
+        putClientProperty("JTextField.placeholderText", "Filter sources...")
+        putClientProperty("JTextField.showClearButton", true)
+        font = font.deriveFont(12f)
+    }
+
     private val headerPanel = JPanel(BorderLayout()).apply {
         preferredSize = Dimension(0, 22)
         minimumSize = Dimension(0, 22)
@@ -56,7 +62,14 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
         sourceSelectorLabel.horizontalAlignment = JLabel.LEFT
         headerPanel.add(sourceSelectorLabel, BorderLayout.WEST)
 
-        add(headerPanel, GridBagConstraints().apply {
+        val topContainer = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            add(headerPanel)
+            add(Box.createVerticalStrut(4))
+            add(filterField)
+        }
+
+        add(topContainer, GridBagConstraints().apply {
             gridx = 0
             gridy = 0
             weightx = 1.0
@@ -107,6 +120,12 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
     }
 
     private fun registerListeners() {
+        filterField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
+            override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = updateSourcesList()
+            override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = updateSourcesList()
+            override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = updateSourcesList()
+        })
+
         //listener for changing input sources
         sourceSelector.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: java.awt.event.MouseEvent) {
@@ -202,9 +221,12 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
     fun updateSourcesList() {
         SwingUtilities.invokeLater {
             val listModel = DefaultListModel<String>()
+            val query = filterField.text.trim().lowercase()
 
             inputSourceManager.sortedInputSources.forEach { source ->
-                listModel.addElement(source.name)
+                if (query.isEmpty() || source.name.lowercase().contains(query)) {
+                    listModel.addElement(source.name)
+                }
             }
 
             sourceSelector.fixedCellWidth = 240

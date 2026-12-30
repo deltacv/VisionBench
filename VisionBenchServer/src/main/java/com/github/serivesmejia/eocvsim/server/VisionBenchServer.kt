@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.github.serivesmejia.eocvsim.BuildInfo
 import com.github.serivesmejia.eocvsim.input.InputSourceManager
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
+import com.github.serivesmejia.eocvsim.recovery.RecoveryManager
 import com.github.serivesmejia.eocvsim.server.routes.ConfigRoutes
 import com.github.serivesmejia.eocvsim.server.routes.EditorRoutes
 import com.github.serivesmejia.eocvsim.server.routes.PipelineRoutes
@@ -19,6 +20,7 @@ import com.github.serivesmejia.eocvsim.server.routes.StreamRoutes
 import com.github.serivesmejia.eocvsim.server.routes.TunerRoutes
 import com.github.serivesmejia.eocvsim.server.routes.WorkspaceRoutes
 import com.github.serivesmejia.eocvsim.tuner.TunerManager
+import com.github.serivesmejia.eocvsim.util.NotificationManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import com.github.serivesmejia.eocvsim.util.ports.WebProxyRegistry
 import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
@@ -62,6 +64,8 @@ class VisionBenchServer(
     private val inputSourceManager: InputSourceManager by inject()
     private val tunerManager: TunerManager by inject()
     private val workspaceManager: WorkspaceManager by inject()
+    private val recoveryManager: RecoveryManager by inject()
+    private val notificationManager: NotificationManager by inject()
     private val pluginManager: PluginManager by inject()
     private val stats: PipelineStatisticsCalculator by inject()
     private val viewport: OpenCvViewport by inject()
@@ -241,6 +245,25 @@ class VisionBenchServer(
         }
         workspaceManager.onWorkspaceChange {
             broadcastEvent("workspaceUpdated", workspaceRoutes.buildWorkspacePayload())
+        }
+        workspaceManager.onRecoveryChange {
+            broadcastEvent("workspaceUpdated", workspaceRoutes.buildWorkspacePayload())
+        }
+        recoveryManager.onPendingChanged {
+            broadcastEvent("workspaceUpdated", workspaceRoutes.buildWorkspacePayload())
+        }
+        notificationManager.onNotification.attachPayload { event ->
+            broadcastEvent(
+                "notification",
+                mapOf(
+                    "kind" to event.kind.name.lowercase(),
+                    "title" to event.title,
+                    "message" to event.message,
+                    "level" to event.level.name.lowercase(),
+                    "icon" to event.iconId,
+                    "owner" to event.ownerNamespace
+                )
+            )
         }
     }
 

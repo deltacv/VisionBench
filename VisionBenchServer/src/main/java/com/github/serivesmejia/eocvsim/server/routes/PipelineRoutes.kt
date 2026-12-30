@@ -48,6 +48,7 @@ class PipelineRoutes(
                                 "action" to act?.let {
                                     mapOf(
                                         "label" to it.label,
+                                        "icon" to it.apiIcon?.id,
                                         "tooltip" to it.tooltip,
                                         "confirmMessage" to it.confirmMessage,
                                         "destructive" to it.destructive,

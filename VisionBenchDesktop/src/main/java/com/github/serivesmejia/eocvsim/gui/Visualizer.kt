@@ -15,6 +15,7 @@ import com.github.serivesmejia.eocvsim.LifecycleSignal.Destroy.Reason
 import com.github.serivesmejia.eocvsim.config.ConfigManager
 import com.github.serivesmejia.eocvsim.config.SimTheme
 import com.github.serivesmejia.eocvsim.gui.component.CollapsiblePanelX
+import com.github.serivesmejia.eocvsim.gui.component.ToastOverlay
 import com.github.serivesmejia.eocvsim.gui.component.tuner.ColorPicker
 import com.github.serivesmejia.eocvsim.gui.component.tuner.TunableFieldPanel
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.InputSourceDropTarget
@@ -30,7 +31,10 @@ import com.github.serivesmejia.eocvsim.input.InputSourceManager
 import com.github.serivesmejia.eocvsim.output.RecordingManager
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.pipeline.compiled.PipelineCompiler
+import com.github.serivesmejia.eocvsim.recovery.RecoveryManager
 import com.github.serivesmejia.eocvsim.tuner.TunerManager
+import com.github.serivesmejia.eocvsim.util.NotificationEvent
+import com.github.serivesmejia.eocvsim.util.NotificationManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import com.github.serivesmejia.eocvsim.util.orchestration.initDependency
 import com.github.serivesmejia.eocvsim.util.orchestration.OrchestrableSubsystemBase
@@ -78,6 +82,8 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         initDependency<ConfigManager>()
     }
     val workspaceManager: WorkspaceManager by inject()
+    val recoveryManager: RecoveryManager by inject()
+    val notificationManager: NotificationManager by inject()
     val dialogFactory: DialogFactory by inject()
     val recordingManager: RecordingManager by inject()
     val tunerManager: TunerManager by inject()
@@ -89,6 +95,8 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
 
     lateinit var frame: JFrame
         private set
+
+    private val toastOverlay by lazy { ToastOverlay(frame) }
 
     val viewport: SwingOpenCvViewport by inject()
 
@@ -443,23 +451,108 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         pipelineManager.compiledPipelineManager.onBuildStart {
             onMainUpdate.once {
                 syncJavaCompileButtonsEnabled()
+
+        notificationManager.onNotification.attachPayload { event ->
+            val icon = org.deltacv.eocvsim.plugin.api.ApiIcon.fromId(event.iconId)
+            if (event.kind == NotificationEvent.Kind.TOAST) {
+                toastOverlay.showToast(event.message, event.level, icon)
+            } else {
+                SwingUtilities.invokeLater {
+                    val msgType = when (event.level) {
+                        org.deltacv.eocvsim.plugin.api.NotificationLevel.ERROR -> JOptionPane.ERROR_MESSAGE
+                        org.deltacv.eocvsim.plugin.api.NotificationLevel.WARNING -> JOptionPane.WARNING_MESSAGE
+                        else -> JOptionPane.INFORMATION_MESSAGE
+                    }
+                    JOptionPane.showMessageDialog(
+                        frame,
+                        event.message,
+                        event.title ?: "Notification",
+                        msgType
+                    )
+                }
+            }
+        }
             }
         }
 
         pipelineManager.compiledPipelineManager.onBuildEnd {
             onMainUpdate.once {
                 syncJavaCompileButtonsEnabled()
+
+        notificationManager.onNotification.attachPayload { event ->
+            val icon = org.deltacv.eocvsim.plugin.api.ApiIcon.fromId(event.iconId)
+            if (event.kind == NotificationEvent.Kind.TOAST) {
+                toastOverlay.showToast(event.message, event.level, icon)
+            } else {
+                SwingUtilities.invokeLater {
+                    val msgType = when (event.level) {
+                        org.deltacv.eocvsim.plugin.api.NotificationLevel.ERROR -> JOptionPane.ERROR_MESSAGE
+                        org.deltacv.eocvsim.plugin.api.NotificationLevel.WARNING -> JOptionPane.WARNING_MESSAGE
+                        else -> JOptionPane.INFORMATION_MESSAGE
+                    }
+                    JOptionPane.showMessageDialog(
+                        frame,
+                        event.message,
+                        event.title ?: "Notification",
+                        msgType
+                    )
+                }
+            }
+        }
             }
         }
 
         workspaceManager.onWorkspaceChange {
             onMainUpdate.once {
                 syncJavaCompileButtonsEnabled()
+
+        notificationManager.onNotification.attachPayload { event ->
+            val icon = org.deltacv.eocvsim.plugin.api.ApiIcon.fromId(event.iconId)
+            if (event.kind == NotificationEvent.Kind.TOAST) {
+                toastOverlay.showToast(event.message, event.level, icon)
+            } else {
+                SwingUtilities.invokeLater {
+                    val msgType = when (event.level) {
+                        org.deltacv.eocvsim.plugin.api.NotificationLevel.ERROR -> JOptionPane.ERROR_MESSAGE
+                        org.deltacv.eocvsim.plugin.api.NotificationLevel.WARNING -> JOptionPane.WARNING_MESSAGE
+                        else -> JOptionPane.INFORMATION_MESSAGE
+                    }
+                    JOptionPane.showMessageDialog(
+                        frame,
+                        event.message,
+                        event.title ?: "Notification",
+                        msgType
+                    )
+                }
+            }
+        }
                 projectHeaderBar.refresh()
+                promptPendingRecoveriesIfAny()
             }
         }
 
         syncJavaCompileButtonsEnabled()
+
+        notificationManager.onNotification.attachPayload { event ->
+            val icon = org.deltacv.eocvsim.plugin.api.ApiIcon.fromId(event.iconId)
+            if (event.kind == NotificationEvent.Kind.TOAST) {
+                toastOverlay.showToast(event.message, event.level, icon)
+            } else {
+                SwingUtilities.invokeLater {
+                    val msgType = when (event.level) {
+                        org.deltacv.eocvsim.plugin.api.NotificationLevel.ERROR -> JOptionPane.ERROR_MESSAGE
+                        org.deltacv.eocvsim.plugin.api.NotificationLevel.WARNING -> JOptionPane.WARNING_MESSAGE
+                        else -> JOptionPane.INFORMATION_MESSAGE
+                    }
+                    JOptionPane.showMessageDialog(
+                        frame,
+                        event.message,
+                        event.title ?: "Notification",
+                        msgType
+                    )
+                }
+            }
+        }
 
         pipelineManager.compiledPipelineManager.onBuildOutputRequested {
             if (!com.github.serivesmejia.eocvsim.gui.dialog.Output.isAlreadyOpened) {
@@ -585,6 +678,37 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
                 )
                 VSCodeLauncher.asyncLaunch(workspaceManager.workspaceFile, scope)
 
+            }
+        }
+    }
+
+    private var lastPromptedRecoverySig: String? = null
+
+    private fun promptPendingRecoveriesIfAny() {
+        val pending = recoveryManager.scanPending()
+        if (pending.isEmpty()) {
+            lastPromptedRecoverySig = null
+            return
+        }
+        val sig = pending.joinToString("|") { it.id }
+        if (sig == lastPromptedRecoverySig) return
+        lastPromptedRecoverySig = sig
+
+        SwingUtilities.invokeLater {
+            val summary = pending.joinToString("\n") { "• ${it.label} (${it.originalPath})" }
+            val choice = JOptionPane.showOptionDialog(
+                frame,
+                "Unsaved recovery snapshots were found for this workspace:\n\n$summary\n\nWould you like to recover them?",
+                "Unsaved Recovery",
+                JOptionPane.YES_NO_CANCEL_OPTION,
+                JOptionPane.QUESTION_MESSAGE,
+                null,
+                arrayOf("Recover All", "Discard All", "Later"),
+                "Recover All"
+            )
+            when (choice) {
+                0 -> pending.forEach { recoveryManager.recover(it.id) }
+                1 -> pending.forEach { recoveryManager.discard(it.id) }
             }
         }
     }

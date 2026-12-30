@@ -230,6 +230,7 @@ class WorkspaceApiImpl(
 
     override fun unregisterConfigSchema() = apiImpl {
         internalWorkspaceManager.unregisterPluginConfigSchema(pluginNamespace)
+        internalWorkspaceManager.clearRecoveryItems(pluginNamespace)
     }
 
     override fun registerFileEditor(editor: WorkspaceFileEditorDescriptor) = apiImpl {
@@ -249,6 +250,14 @@ class WorkspaceApiImpl(
 
     override fun notifyFileEditorDirtyChanged(relativePath: String, dirty: Boolean) = apiImpl {
         internalWorkspaceManager.notifyFileEditorDirtyChanged(relativePath, dirty)
+    }
+
+    override fun setRecoveryItems(items: List<org.deltacv.eocvsim.plugin.api.WorkspaceRecoveryItem>) = apiImpl {
+        internalWorkspaceManager.setRecoveryItems(pluginNamespace, items)
+    }
+
+    override fun clearRecoveryItems() = apiImpl {
+        internalWorkspaceManager.clearRecoveryItems(pluginNamespace)
     }
 
     // =====================================================================
@@ -303,6 +312,7 @@ class WorkspaceApiImpl(
         ownedCloseGuards.clear()
 
         internalWorkspaceManager.unregisterPluginConfigSchema(pluginNamespace)
+        internalWorkspaceManager.clearRecoveryItems(pluginNamespace)
     }
 
     private fun getOrCreateProjectFsLocked(): SandboxFileSystem {

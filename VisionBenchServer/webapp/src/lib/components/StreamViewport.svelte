@@ -54,7 +54,8 @@
 				{status?.activePipeline || 'No Pipeline'}
 			</span>
 			{#if status?.paused}
-				<span class="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 shrink-0">
+				<span class="text-zinc-600 shrink-0">·</span>
+				<span class="text-[11px] font-medium text-amber-400/90 shrink-0">
 					Paused
 				</span>
 			{/if}

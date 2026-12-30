@@ -86,6 +86,7 @@ abstract class WorkspaceTemplateDescriptor {
     abstract val name: String
     abstract val description: String
     open val icon: Icon? = null
+    open val apiIcon: ApiIcon? = null
 
     /**
      * Extracts template files into [targetFs] and populates [config] if needed.
@@ -159,3 +160,16 @@ fun interface WorkspaceCloseGuard {
      */
     fun canClose(projectFs: SandboxFileSystem): Boolean
 }
+
+/**
+ * Represents a recoverable unsaved item surfaced by a plugin for the active workspace.
+ */
+data class WorkspaceRecoveryItem(
+    val id: String,
+    val label: String,
+    val path: String,
+    val timestampMs: Long,
+    val owner: String = "",
+    val onRecover: () -> Unit,
+    val onDiscard: () -> Unit
+)

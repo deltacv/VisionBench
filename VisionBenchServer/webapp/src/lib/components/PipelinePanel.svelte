@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ApiIcon from './ApiIcon.svelte';
 	import type {
 		PipelineControlInfo,
 		PipelineInfo,
@@ -12,6 +13,7 @@
 		activeSource,
 		pipelines,
 		activePipelineIndex,
+		activePipelineName = '',
 		pipelineControl = null,
 		workspaceActions,
 		onSelectSource,
@@ -28,6 +30,7 @@
 		activeSource: string;
 		pipelines: PipelineInfo[];
 		activePipelineIndex: number;
+		activePipelineName?: string;
 		pipelineControl?: PipelineControlInfo | null;
 		workspaceActions: WorkspaceActionInfo[];
 		onSelectSource: (name: string) => void;
@@ -48,7 +51,9 @@
 		}
 	});
 	let sourceFilter = $state('');
+	let sourceFilterEdited = $state(false);
 	let pipelineFilter = $state('');
+	let pipelineFilterEdited = $state(false);
 	let showPipelineNewMenu = $state(false);
 
 	const activeSourceItem = $derived(
@@ -65,6 +70,7 @@
 	});
 
 	const filteredSources = $derived.by(() => {
+		if (!sourceFilterEdited) return normalizedSources;
 		const q = sourceFilter.trim().toLowerCase();
 		if (!q) return normalizedSources;
 		return normalizedSources.filter(
@@ -83,6 +89,7 @@
 	});
 
 	const filteredPipelines = $derived.by(() => {
+		if (!pipelineFilterEdited) return pipelines;
 		const q = pipelineFilter.trim().toLowerCase();
 		if (!q) return pipelines;
 		return pipelines.filter(
@@ -91,13 +98,44 @@
 	});
 
 	function toggleSection(section: 'source' | 'pipeline') {
-		expandedSection = expandedSection === section ? null : section;
+		if (expandedSection === section) {
+			expandedSection = null;
+			if (section === 'source') {
+				sourceFilter = '';
+				sourceFilterEdited = false;
+			} else {
+				pipelineFilter = '';
+				pipelineFilterEdited = false;
+			}
+		} else {
+			expandedSection = section;
+			if (section === 'source') {
+				sourceFilter = activeSource || '';
+				sourceFilterEdited = false;
+			} else {
+				pipelineFilter = activePipeline?.name ?? '';
+				pipelineFilterEdited = false;
+			}
+		}
 	}
 
-	function sourceKindLabel(p: PipelineInfo): string {
-		if (p.source === 'CLASSPATH') return 'CORE';
-		if (p.source === 'PLUGIN') return 'PLUGIN';
-		return 'JAVA';
+	function autofocusAndSelect(node: HTMLInputElement) {
+		queueMicrotask(() => {
+			node.focus();
+			node.select();
+		});
+	}
+
+	function pipelineSourceTitle(p: PipelineInfo): string {
+		if (p.source === 'CLASSPATH') return 'Core pipeline';
+		if (p.source === 'PLUGIN') return 'Plugin pipeline';
+		return 'Java pipeline';
+	}
+
+	function pipelineSourceIcon(p: PipelineInfo): string {
+		if (p.source === 'CLASSPATH') return 'lock';
+		if (p.source === 'PLUGIN') return 'graph';
+		return 'code';
 	}
 
 	function sourceKindClass(p: PipelineInfo): string {
@@ -105,7 +143,54 @@
 		if (p.source === 'PLUGIN') return 'text-sky-400';
 		return 'text-indigo-400';
 	}
+
+	function sourceIconKind(type?: string | null): 'image' | 'camera' | 'video' | 'http' | 'other' {
+		const t = type?.toLowerCase() ?? '';
+		if (t.includes('image')) return 'image';
+		if (t.includes('camera')) return 'camera';
+		if (t.includes('video')) return 'video';
+		if (t.includes('http')) return 'http';
+		return 'other';
+	}
 </script>
+
+{#snippet sourceIcon(type?: string | null, active = false)}
+	{@const kind = sourceIconKind(type)}
+	<span
+		class="shrink-0 inline-flex items-center justify-center {active ? 'text-sky-400' : 'text-zinc-400'}"
+		title={type ?? undefined}
+		aria-hidden="true"
+	>
+		{#if kind === 'image'}
+			<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+				<circle cx="9" cy="9" r="2" />
+				<path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+			</svg>
+		{:else if kind === 'camera'}
+			<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+				<circle cx="12" cy="13" r="3" />
+			</svg>
+		{:else if kind === 'video'}
+			<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" />
+				<rect x="2" y="6" width="14" height="12" rx="2" />
+			</svg>
+		{:else if kind === 'http'}
+			<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<circle cx="12" cy="12" r="10" />
+				<path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+				<path d="M2 12h20" />
+			</svg>
+		{:else}
+			<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<rect width="18" height="18" x="3" y="3" rx="2" />
+				<path d="M8 12h8" />
+			</svg>
+		{/if}
+	</span>
+{/snippet}
 
 <!-- Input Source (Collapsible) -->
 <div class="flex flex-col gap-1.5">
@@ -135,53 +220,47 @@
 	</div>
 
 	<div class="rounded-lg border {expandedSection === 'source' ? 'border-sky-500/70' : 'border-zinc-700/90'} bg-zinc-950 overflow-hidden transition-colors">
-		<button
-			type="button"
-			onclick={() => toggleSection('source')}
-			aria-expanded={expandedSection === 'source'}
-			class="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-zinc-900/80 transition cursor-pointer"
-		>
-			<div class="min-w-0 flex-1 flex items-center justify-between gap-2">
-				<span class="text-sm font-medium text-zinc-100 truncate">
-					{activeSource || 'No source selected'}
-				</span>
-				{#if activeSourceItem?.type}
-					<span class="shrink-0 text-[10px] font-mono uppercase text-zinc-500">
-						{activeSourceItem.type}
-					</span>
-				{/if}
-			</div>
-			<svg
-				class="h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-150 {expandedSection === 'source' ? 'rotate-180 text-sky-400' : ''}"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				aria-hidden="true"
-			>
-				<path d="m6 9 6 6 6-6" />
-			</svg>
-		</button>
-
 		{#if expandedSection === 'source'}
+			<div class="flex items-center justify-between gap-2 px-3 py-2 bg-zinc-900/60">
+				<input
+					use:autofocusAndSelect
+					type="text"
+					bind:value={sourceFilter}
+					oninput={() => (sourceFilterEdited = true)}
+					onkeydown={(e) => {
+						if (e.key === 'Escape') toggleSection('source');
+					}}
+					placeholder="Search sources..."
+					class="flex-1 min-w-0 bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+				/>
+				<button
+					type="button"
+					onclick={() => toggleSection('source')}
+					aria-label="Collapse sources list"
+					aria-expanded="true"
+					class="shrink-0 text-sky-400 hover:text-sky-300 cursor-pointer"
+				>
+					<svg
+						class="h-4 w-4 rotate-180 transition-transform duration-150"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="m6 9 6 6 6-6" />
+					</svg>
+				</button>
+			</div>
+
 			<div class="border-t border-zinc-800/90 bg-zinc-950/95">
-				{#if sources.length > 5}
-					<div class="p-2 border-b border-zinc-800/70">
-						<input
-							type="text"
-							bind:value={sourceFilter}
-							placeholder="Filter sources..."
-							class="w-full rounded-md border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
-						/>
-					</div>
-				{/if}
 				<div class="max-h-[38vh] overflow-y-auto divide-y divide-zinc-800/50">
 					{#each filteredSources as src (src.name)}
 						{@const isActive = src.name === activeSource}
 						<div
-							class="flex items-center justify-between gap-2 px-3 py-1.5 transition {isActive
+							class="group flex items-center justify-between gap-2 px-3 py-1.5 transition {isActive
 								? 'bg-sky-500/12 text-white'
 								: 'text-zinc-300 hover:bg-zinc-900/90'}"
 						>
@@ -189,27 +268,29 @@
 								type="button"
 								onclick={() => {
 									onSelectSource(src.name);
-									expandedSection = null;
+									sourceFilter = src.name;
+									sourceFilterEdited = false;
 								}}
-								class="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer py-0.5"
+								class="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer py-0.5"
 							>
+								{@render sourceIcon(src.type, isActive)}
 								<span class="text-xs font-medium truncate {isActive ? 'text-sky-200' : ''}">
 									{src.name}
 								</span>
-								{#if src.type}
-									<span class="shrink-0 text-[10px] font-mono uppercase text-zinc-500">
-										{src.type}
-									</span>
-								{/if}
 							</button>
 							{#if !src.isDefault}
 								<button
 									type="button"
 									title="Delete {src.name}"
+									aria-label="Delete {src.name}"
 									onclick={() => onDeleteSource(src.name)}
-									class="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-rose-400/80 hover:bg-rose-950/60 hover:text-rose-300 transition cursor-pointer"
+									class="shrink-0 rounded p-1 text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-rose-950/60 hover:text-rose-300 transition cursor-pointer"
 								>
-									Delete
+									<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M3 6h18" />
+										<path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+										<path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+									</svg>
 								</button>
 							{/if}
 						</div>
@@ -218,6 +299,34 @@
 					{/each}
 				</div>
 			</div>
+		{:else}
+			<button
+				type="button"
+				onclick={() => toggleSection('source')}
+				aria-expanded="false"
+				class="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-zinc-900/80 transition cursor-pointer"
+			>
+				<div class="min-w-0 flex-1 flex items-center gap-2">
+					{#if activeSourceItem?.type}
+						{@render sourceIcon(activeSourceItem.type, false)}
+					{/if}
+					<span class="text-sm font-medium text-zinc-100 truncate">
+						{activeSource || 'No source selected'}
+					</span>
+				</div>
+				<svg
+					class="h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-150"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="m6 9 6 6 6-6" />
+				</svg>
+			</button>
 		{/if}
 	</div>
 </div>
@@ -277,7 +386,7 @@
 		{#if pipelineControl}
 			<div class="flex items-center justify-between gap-2 border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5">
 				<span class="min-w-0 truncate text-[11px] text-amber-300" title="{pipelineControl.ownerLabel}: {pipelineControl.reason}">
-					Locked by {pipelineControl.ownerLabel} ({pipelineControl.reason})
+					Locked by {pipelineControl.ownerLabel}
 				</span>
 				{#if pipelineControl.canRelease}
 					<button
@@ -285,89 +394,52 @@
 						onclick={onReleasePipelineControl}
 						class="shrink-0 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 transition cursor-pointer"
 					>
-						Stop / Unlock
+						Unlock
 					</button>
 				{/if}
 			</div>
 		{/if}
-		<div class="flex items-center justify-between gap-2 px-3 py-2 {pipelineControl ? '' : 'hover:bg-zinc-900/80'} transition">
-			<button
-				type="button"
-				disabled={Boolean(pipelineControl)}
-				onclick={() => toggleSection('pipeline')}
-				aria-expanded={expandedSection === 'pipeline'}
-				class="flex-1 min-w-0 flex items-center justify-between gap-2 text-left {pipelineControl ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}"
-			>
-				<span class="text-sm font-medium text-zinc-100 truncate">
-					{activePipeline?.name ?? 'No pipeline selected'}
-				</span>
-				{#if activePipeline}
-					<span class="shrink-0 text-[10px] font-mono {sourceKindClass(activePipeline)}">
-						{sourceKindLabel(activePipeline)}
-					</span>
-				{/if}
-			</button>
-
-			{#if activePipeline?.action}
-				<button
-					type="button"
-					title={activePipeline.action.tooltip ?? activePipeline.action.label}
-					onclick={() => activePipeline && onTriggerPipelineAction(activePipeline)}
-					class="shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium transition cursor-pointer {activePipeline.action.destructive
-						? 'border-rose-700/60 bg-rose-950/50 text-rose-200 hover:bg-rose-900/60'
-						: 'border-sky-700/60 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60'}"
-				>
-					{activePipeline.action.label}
-				</button>
-			{:else if activePipeline && activePipeline.source !== 'PLUGIN' && activePipeline.source !== 'CLASSPATH'}
-				<button
-					type="button"
-					title="Edit Java source"
-					onclick={() => activePipeline && onEditPipeline(activePipeline.name)}
-					class="shrink-0 rounded border border-indigo-700/60 bg-indigo-950/50 px-2 py-0.5 text-[11px] font-medium text-indigo-200 hover:bg-indigo-900/60 transition cursor-pointer"
-				>
-					Edit
-				</button>
-			{/if}
-
-			<button
-				type="button"
-				onclick={() => toggleSection('pipeline')}
-				aria-label="Toggle pipelines list"
-				aria-expanded={expandedSection === 'pipeline'}
-				class="shrink-0 text-zinc-400 hover:text-zinc-200 cursor-pointer"
-			>
-				<svg
-					class="h-4 w-4 transition-transform duration-150 {expandedSection === 'pipeline' ? 'rotate-180 text-sky-400' : ''}"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path d="m6 9 6 6 6-6" />
-				</svg>
-			</button>
-		</div>
-
 		{#if expandedSection === 'pipeline'}
-			<div class="border-t border-zinc-800/90 bg-zinc-950/95 flex flex-col min-h-0">
-				<div class="p-2 border-b border-zinc-800/70">
-					<input
-						type="text"
-						bind:value={pipelineFilter}
-						placeholder="Filter pipelines..."
-						class="w-full rounded-md border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
-					/>
-				</div>
+			<div class="flex items-center justify-between gap-2 px-3 py-2 bg-zinc-900/60">
+				<input
+					use:autofocusAndSelect
+					type="text"
+					bind:value={pipelineFilter}
+					oninput={() => (pipelineFilterEdited = true)}
+					onkeydown={(e) => {
+						if (e.key === 'Escape') toggleSection('pipeline');
+					}}
+					placeholder="Search pipelines..."
+					class="flex-1 min-w-0 bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+				/>
+				<button
+					type="button"
+					onclick={() => toggleSection('pipeline')}
+					aria-label="Collapse pipelines list"
+					aria-expanded="true"
+					class="shrink-0 text-sky-400 hover:text-sky-300 cursor-pointer"
+				>
+					<svg
+						class="h-4 w-4 rotate-180 transition-transform duration-150"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="m6 9 6 6 6-6" />
+					</svg>
+				</button>
+			</div>
 
+			<div class="border-t border-zinc-800/90 bg-zinc-950/95 flex flex-col min-h-0">
 				<div class="overflow-y-auto max-h-[42vh] divide-y divide-zinc-800/50">
 					{#each filteredPipelines as p (p.index)}
 						{@const isActive = p.index === activePipelineIndex}
 						<div
-							class="w-full transition flex items-center justify-between gap-2 px-3 py-1.5 {isActive
+							class="group w-full transition flex items-center justify-between gap-2 px-3 py-1.5 {isActive
 								? 'bg-sky-500/12 text-white'
 								: 'text-zinc-300 hover:bg-zinc-900/90'}"
 						>
@@ -375,36 +447,39 @@
 								type="button"
 								onclick={() => {
 									onSelectPipeline(p.index);
-									expandedSection = null;
+									pipelineFilter = p.name;
+									pipelineFilterEdited = false;
 								}}
-								class="flex-1 min-w-0 text-left cursor-pointer flex items-center justify-between gap-2 py-0.5"
+								class="flex-1 min-w-0 text-left cursor-pointer flex items-center gap-2 py-0.5"
 							>
+								<span class="shrink-0 {sourceKindClass(p)}" title={pipelineSourceTitle(p)}>
+									<ApiIcon name={pipelineSourceIcon(p)} />
+								</span>
 								<span class="text-xs font-medium truncate {isActive ? 'text-sky-200' : ''}">
 									{p.name}
-								</span>
-								<span class="shrink-0 text-[10px] font-mono {sourceKindClass(p)}">
-									{sourceKindLabel(p)}
 								</span>
 							</button>
 							{#if p.action}
 								<button
 									type="button"
 									title={p.action.tooltip ?? p.action.label}
+									aria-label={p.action.label}
 									onclick={() => onTriggerPipelineAction(p)}
-									class="shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium transition cursor-pointer {p.action.destructive
-										? 'border-rose-700/60 bg-rose-950/50 text-rose-200 hover:bg-rose-900/60'
-										: 'border-sky-700/60 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60'}"
+									class="shrink-0 rounded p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition cursor-pointer {p.action.destructive
+										? 'text-zinc-400 hover:bg-rose-950/60 hover:text-rose-300'
+										: 'text-zinc-400 hover:bg-sky-950/60 hover:text-sky-300'}"
 								>
-									{p.action.label}
+									<ApiIcon name={p.action.icon ?? (p.action.destructive ? 'trash' : 'edit')} />
 								</button>
 							{:else if p.source !== 'PLUGIN' && p.source !== 'CLASSPATH'}
 								<button
 									type="button"
 									title="Edit Java source"
+									aria-label="Edit {p.name}"
 									onclick={() => onEditPipeline(p.name)}
-									class="shrink-0 rounded border border-indigo-700/60 bg-indigo-950/50 px-2 py-0.5 text-[11px] font-medium text-indigo-200 hover:bg-indigo-900/60 transition cursor-pointer"
+									class="shrink-0 rounded p-1 text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-indigo-950/60 hover:text-indigo-300 transition cursor-pointer"
 								>
-									Edit
+									<ApiIcon name="edit" />
 								</button>
 							{/if}
 						</div>
@@ -412,6 +487,71 @@
 						<div class="px-3 py-3 text-xs text-zinc-500 text-center">No matching pipelines</div>
 					{/each}
 				</div>
+			</div>
+		{:else}
+			<div class="flex items-center justify-between gap-2 px-3 py-2 {pipelineControl ? '' : 'hover:bg-zinc-900/80'} transition">
+				<button
+					type="button"
+					disabled={Boolean(pipelineControl)}
+					onclick={() => toggleSection('pipeline')}
+					aria-expanded="false"
+					class="flex-1 min-w-0 flex items-center gap-2 text-left {pipelineControl ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}"
+				>
+					{#if activePipeline}
+						<span class="shrink-0 {sourceKindClass(activePipeline)}" title={pipelineSourceTitle(activePipeline)}>
+							<ApiIcon name={pipelineSourceIcon(activePipeline)} />
+						</span>
+					{/if}
+					<span class="text-sm font-medium text-zinc-100 truncate">
+						{activePipeline?.name ?? (pipelineControl ? (activePipelineName || pipelineControl.reason) : 'No pipeline selected')}
+					</span>
+				</button>
+
+				{#if activePipeline?.action}
+					<button
+						type="button"
+						title={activePipeline.action.tooltip ?? activePipeline.action.label}
+						aria-label={activePipeline.action.label}
+						onclick={() => activePipeline && onTriggerPipelineAction(activePipeline)}
+						class="shrink-0 rounded p-1 transition cursor-pointer {activePipeline.action.destructive
+							? 'text-zinc-400 hover:bg-rose-950/60 hover:text-rose-300'
+							: 'text-zinc-400 hover:bg-sky-950/60 hover:text-sky-300'}"
+					>
+						<ApiIcon name={activePipeline.action.icon ?? (activePipeline.action.destructive ? 'trash' : 'edit')} />
+					</button>
+				{:else if activePipeline && activePipeline.source !== 'PLUGIN' && activePipeline.source !== 'CLASSPATH'}
+					<button
+						type="button"
+						title="Edit Java source"
+						aria-label="Edit {activePipeline.name}"
+						onclick={() => activePipeline && onEditPipeline(activePipeline.name)}
+						class="shrink-0 rounded p-1 text-zinc-400 hover:bg-indigo-950/60 hover:text-indigo-300 transition cursor-pointer"
+					>
+						<ApiIcon name="edit" />
+					</button>
+				{/if}
+
+				<button
+					type="button"
+					disabled={Boolean(pipelineControl)}
+					onclick={() => toggleSection('pipeline')}
+					aria-label="Toggle pipelines list"
+					aria-expanded="false"
+					class="shrink-0 text-zinc-400 {pipelineControl ? 'cursor-not-allowed opacity-50' : 'hover:text-zinc-200 cursor-pointer'}"
+				>
+					<svg
+						class="h-4 w-4 transition-transform duration-150"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="m6 9 6 6 6-6" />
+					</svg>
+				</button>
 			</div>
 		{/if}
 	</div>

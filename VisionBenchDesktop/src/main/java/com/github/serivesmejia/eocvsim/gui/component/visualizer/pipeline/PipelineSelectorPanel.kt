@@ -8,6 +8,7 @@ package com.github.serivesmejia.eocvsim.gui.component.visualizer.pipeline
 import com.github.serivesmejia.eocvsim.gui.Visualizer
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.executePipelineActionWithSwingUi
 import com.github.serivesmejia.eocvsim.gui.util.icon.PipelineListIconRenderer
+import com.github.serivesmejia.eocvsim.gui.util.icon.SwingApiIcons
 import com.github.serivesmejia.eocvsim.pipeline.PipelineData
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.util.ReflectUtil
@@ -18,6 +19,7 @@ import org.deltacv.eocvsim.plugin.api.PipelineManagerApi
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.awt.BorderLayout
+import java.awt.Color
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.GridBagConstraints
@@ -26,7 +28,11 @@ import java.awt.Insets
 import java.awt.Point
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.swing.BorderFactory
+import javax.swing.Box
+import javax.swing.BoxLayout
 import javax.swing.DefaultListModel
+import javax.swing.JTextField
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JList
@@ -75,6 +81,36 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
     }
     private var currentPipelineAction: PipelineManagerApi.PipelineActionDescriptor? = null
 
+    private val filterField = JTextField().apply {
+        putClientProperty("JTextField.placeholderText", "Filter pipelines...")
+        putClientProperty("JTextField.showClearButton", true)
+        font = font.deriveFont(12f)
+    }
+
+    private val controlLabel = JLabel().apply {
+        foreground = Color(252, 211, 77)
+        font = font.deriveFont(Font.PLAIN, 11.5f)
+    }
+    private val unlockControlBtt = JButton("Unlock").apply {
+        isFocusPainted = false
+        margin = Insets(2, 8, 2, 8)
+        font = font.deriveFont(11f)
+        putClientProperty("JButton.buttonType", "roundRect")
+        addActionListener {
+            pipelineManager.releaseControl(invokeCallback = true)
+        }
+    }
+    private val controlBannerPanel = JPanel(BorderLayout(6, 0)).apply {
+        isVisible = false
+        background = Color(64, 42, 12)
+        border = BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(Color(180, 120, 28), 1, true),
+            BorderFactory.createEmptyBorder(4, 8, 4, 6)
+        )
+        add(controlLabel, BorderLayout.CENTER)
+        add(unlockControlBtt, BorderLayout.EAST)
+    }
+
     var allowPipelineSwitching = false
 
     private var beforeSelectedPipeline = -1
@@ -95,7 +131,16 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
         headerPanel.add(pipelineSelectorLabel, BorderLayout.WEST)
         headerPanel.add(pipelineActionBtt, BorderLayout.EAST)
 
-        add(headerPanel, GridBagConstraints().apply {
+        val topContainer = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            add(headerPanel)
+            add(Box.createVerticalStrut(4))
+            add(filterField)
+            add(Box.createVerticalStrut(4))
+            add(controlBannerPanel)
+        }
+
+        add(topContainer, GridBagConstraints().apply {
             gridx = 0
             gridy = 0
             weightx = 1.0
@@ -140,7 +185,7 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
             pipelineActionBtt.toolTipText = null
         } else {
             pipelineActionBtt.text = action.label
-            pipelineActionBtt.icon = action.icon
+            pipelineActionBtt.icon = SwingApiIcons.resolve(action.apiIcon) ?: action.icon
             pipelineActionBtt.toolTipText = action.tooltip
             pipelineActionBtt.isVisible = true
         }
@@ -149,6 +194,12 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
     }
 
     private fun registerListeners() {
+        filterField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
+            override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = updatePipelinesList()
+            override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = updatePipelinesList()
+            override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = updatePipelinesList()
+        })
+
         pipelineSelector.addListSelectionListener {
             updateContextualAction(actionForListIndex(pipelineSelector.selectedIndex))
         }
@@ -163,7 +214,8 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                     val action = actionForListIndex(listIndex) ?: return
 
                     val popup = JPopupMenu()
-                    val item = JMenuItem(action.label, action.icon).apply {
+                    val resolvedIcon = SwingApiIcons.resolve(action.apiIcon) ?: action.icon
+                    val item = JMenuItem(action.label, resolvedIcon).apply {
                         toolTipText = action.tooltip
                         addActionListener { executePipelineActionWithSwingUi(this@PipelineSelectorPanel, action) }
                     }
@@ -184,7 +236,7 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                 }
 
                 if (e.clickCount != 1) return
-                if (!isActive || !allowPipelineSwitching) return
+                if (!isActive || !allowPipelineSwitching || pipelineManager.activeControlInfo != null) return
 
                 if (listIndex != -1) {
                     val pipeline = indexMap[listIndex] ?: return
@@ -232,6 +284,27 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
 
         pipelineManager.onPause(pauseListener)
         pipelineManager.onResume(pauseListener)
+
+        pipelineManager.onPipelineControlChange {
+            SwingUtilities.invokeLater { updatePipelineControlBanner() }
+        }
+        updatePipelineControlBanner()
+    }
+
+    private fun updatePipelineControlBanner() {
+        val control = pipelineManager.activeControlInfo
+        if (control == null) {
+            controlBannerPanel.isVisible = false
+            pipelineSelector.isEnabled = true
+        } else {
+            controlLabel.text = "Locked by ${control.ownerLabel}"
+            controlLabel.toolTipText = "${control.ownerLabel}: ${control.reason}"
+            unlockControlBtt.isVisible = control.canRelease
+            controlBannerPanel.isVisible = true
+            pipelineSelector.isEnabled = false
+        }
+        revalidate()
+        repaint()
     }
 
     private fun indexAtPoint(point: Point): Int {
@@ -257,12 +330,15 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
 
         pipelinesData = pipelineManager.pipelines.toArray(arrayOf<PipelineData>())
 
+        val query = filterField.text.trim().lowercase()
         for ((managerIndex, pipeline) in pipelineManager.pipelines.withIndex()) {
             if (!ReflectUtil.hasSuperclass(pipeline.clazz, OpMode::class.java) && !pipeline.hidden) {
-                listModel.addElement(pipeline.clazz.simpleName)
-                indexMap[selectorIndex] = managerIndex
-
-                selectorIndex++
+                val name = pipeline.clazz.simpleName
+                if (query.isEmpty() || name.lowercase().contains(query)) {
+                    listModel.addElement(name)
+                    indexMap[selectorIndex] = managerIndex
+                    selectorIndex++
+                }
             }
         }
 

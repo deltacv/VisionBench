@@ -74,4 +74,14 @@ abstract class EOCVSimApi(owner: EOCVSimPlugin) : Api(owner) {
      * API for exposing plugin HTTP/WebSocket endpoints through the host server proxy.
      */
     abstract val webProxyApi: WebProxyApi
+
+    /**
+     * Standardized, lazy crash/unsaved-state recovery API.
+     */
+    abstract val recoveryApi: RecoveryApi
+
+    /**
+     * UI-agnostic toast and alert notification API.
+     */
+    abstract val notificationApi: NotificationApi
 }

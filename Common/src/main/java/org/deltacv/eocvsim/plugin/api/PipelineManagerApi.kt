@@ -310,6 +310,7 @@ abstract class PipelineManagerApi(owner: EOCVSimPlugin) : Api(owner) {
     data class PipelineActionDescriptor(
         val label: String,
         val icon: Icon? = null,
+        val apiIcon: ApiIcon? = null,
         val tooltip: String? = null,
         val onAction: () -> Unit = {},
         val confirmMessage: String? = null,

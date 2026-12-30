@@ -723,4 +723,62 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
         }
     }
 
+    @JvmField
+    val onRecoveryChange = EventHandler("OnWorkspaceRecoveryChange")
+
+    private val recoveryItemsByOwner = java.util.concurrent.ConcurrentHashMap<String, List<org.deltacv.eocvsim.plugin.api.WorkspaceRecoveryItem>>()
+
+    val recoveryItems: List<org.deltacv.eocvsim.plugin.api.WorkspaceRecoveryItem>
+        get() = recoveryItemsByOwner.values.flatten()
+
+    fun setRecoveryItems(owner: String, items: List<org.deltacv.eocvsim.plugin.api.WorkspaceRecoveryItem>) {
+        val stamped = items.map { it.copy(owner = owner) }
+        if (stamped.isEmpty()) {
+            recoveryItemsByOwner.remove(owner)
+        } else {
+            recoveryItemsByOwner[owner] = stamped
+        }
+        onRecoveryChange.run()
+    }
+
+    fun clearRecoveryItems(owner: String) {
+        if (recoveryItemsByOwner.remove(owner) != null) {
+            onRecoveryChange.run()
+        }
+    }
+
+    fun recoverWorkspaceItems(ids: List<String>): Int {
+        val idSet = ids.toSet()
+        val targets = recoveryItems.filter { it.id in idSet }
+        var recoveredCount = 0
+        for (item in targets) {
+            runCatching {
+                item.onRecover()
+                recoveredCount++
+            }.onFailure {
+                logger.warn("Failed to recover workspace item '${item.id}'", it)
+            }
+        }
+        return recoveredCount
+    }
+
+    fun discardWorkspaceItems(ids: List<String>? = null): Int {
+        val targets = if (ids == null) {
+            recoveryItems
+        } else {
+            val idSet = ids.toSet()
+            recoveryItems.filter { it.id in idSet }
+        }
+        var discardedCount = 0
+        for (item in targets) {
+            runCatching {
+                item.onDiscard()
+                discardedCount++
+            }.onFailure {
+                logger.warn("Failed to discard workspace recovery item '${item.id}'", it)
+            }
+        }
+        return discardedCount
+    }
+
 }

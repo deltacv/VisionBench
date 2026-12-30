@@ -13,8 +13,10 @@ import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.pipeline.compiled.CompiledPipelineManager
 import com.github.serivesmejia.eocvsim.plugin.output.PluginDialogSignal
 import com.github.serivesmejia.eocvsim.plugin.output.PluginOutputHandler
+import com.github.serivesmejia.eocvsim.recovery.RecoveryManager
 import com.github.serivesmejia.eocvsim.tuner.TunerManager
 import com.github.serivesmejia.eocvsim.util.InitClasspathScan
+import com.github.serivesmejia.eocvsim.util.NotificationManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import com.github.serivesmejia.eocvsim.util.orchestration.Orchestrable
 import com.github.serivesmejia.eocvsim.util.orchestration.Orchestrator
@@ -56,6 +58,8 @@ val eocvSimEngineModule = module {
     single { CompiledPipelineManager() }.bindOrchestrable()
 
     single { RecordingManager() }
+    single { RecoveryManager() }
+    single { NotificationManager() }
 
     single { EOCVSim() }
 

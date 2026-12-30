@@ -8,6 +8,7 @@ package com.github.serivesmejia.eocvsim.server.routes
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.pipeline.compiled.CompiledPipelineManager
+import com.github.serivesmejia.eocvsim.recovery.RecoveryManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
 import com.github.serivesmejia.eocvsim.util.io.EOCVSimFolder
 import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
@@ -40,6 +41,7 @@ class WorkspaceRoutes(
 
     private val pipelineManager: PipelineManager by inject()
     private val workspaceManager: WorkspaceManager by inject()
+    private val recoveryManager: RecoveryManager by inject()
     private val onMainLoop: EventHandler by inject(named("onMainLoop"))
 
     private var cachedActionFs: SandboxFileSystem? = null
@@ -291,6 +293,38 @@ class WorkspaceRoutes(
             pipelineManager.compiledPipelineManager.asyncBuild()
             ctx.json(mapOf("ok" to true, "started" to true))
         }
+
+        javalin.post("/api/workspace/recovery/recover") { ctx ->
+            val body = mapper.readTree(ctx.body())
+            val ids = body.get("ids")?.takeIf { it.isArray }?.map { it.asText() } ?: emptyList()
+            val pending = recoveryManager.scanPending()
+            val pendingIds = pending.mapTo(mutableSetOf()) { it.id }
+            val targetDaemonIds = if (ids.isEmpty()) pendingIds.toList() else ids.filter { it in pendingIds }
+            var recovered = 0
+            for (id in targetDaemonIds) {
+                if (recoveryManager.recover(id)) recovered++
+            }
+            recovered += workspaceManager.recoverWorkspaceItems(ids.filter { it !in pendingIds })
+            val payload = buildWorkspacePayload()
+            broadcastEvent("workspaceUpdated", payload)
+            ctx.json(mapOf("ok" to true, "recovered" to recovered, "workspace" to payload))
+        }
+
+        javalin.post("/api/workspace/recovery/discard") { ctx ->
+            val body = if (ctx.body().isBlank()) null else mapper.readTree(ctx.body())
+            val ids = body?.get("ids")?.takeIf { it.isArray }?.map { it.asText() }
+            val pending = recoveryManager.scanPending()
+            val pendingIds = pending.mapTo(mutableSetOf()) { it.id }
+            val targetDaemonIds = if (ids == null) pendingIds.toList() else ids.filter { it in pendingIds }
+            var discarded = 0
+            for (id in targetDaemonIds) {
+                if (recoveryManager.discard(id)) discarded++
+            }
+            discarded += workspaceManager.discardWorkspaceItems(ids?.filter { it !in pendingIds })
+            val payload = buildWorkspacePayload()
+            broadcastEvent("workspaceUpdated", payload)
+            ctx.json(mapOf("ok" to true, "discarded" to discarded, "workspace" to payload))
+        }
     }
 
     fun buildWorkspacePayload(): Map<String, Any?> {
@@ -325,6 +359,7 @@ class WorkspaceRoutes(
             else mapOf(
                 "id" to act.id,
                 "title" to act.title,
+                "icon" to act.apiIcon?.id,
                 "owner" to (workspaceManager.actionOwnerName(act.id) ?: "Plugins"),
                 "description" to act.description,
                 "submitLabel" to act.submitLabel,
@@ -333,6 +368,29 @@ class WorkspaceRoutes(
                 "fields" to serializeActionFields(act.fields)
             )
         }
+
+        val daemonRecoveryItems = recoveryManager.scanPending().map { entry ->
+            mapOf(
+                "id" to entry.id,
+                "label" to entry.label,
+                "path" to entry.originalPath,
+                "timestampMs" to entry.timestamp,
+                "owner" to entry.ownerNamespace
+            )
+        }
+        val seenIds = daemonRecoveryItems.mapTo(mutableSetOf()) { it["id"] as String }
+        val legacyRecoveryItems = workspaceManager.recoveryItems
+            .filter { it.id !in seenIds }
+            .map { item ->
+                mapOf(
+                    "id" to item.id,
+                    "label" to item.label,
+                    "path" to item.path,
+                    "timestampMs" to item.timestampMs,
+                    "owner" to item.owner
+                )
+            }
+        val recoveryItems = daemonRecoveryItems + legacyRecoveryItems
 
         return mapOf(
             "name" to if (isDefault) "Scratchpad (No Project)" else currentFile.name,
@@ -343,7 +401,8 @@ class WorkspaceRoutes(
             "buildRunning" to pipelineManager.compiledPipelineManager.isBuildRunning,
             "projects" to projects,
             "templates" to templates,
-            "actions" to actions
+            "actions" to actions,
+            "recoveryItems" to recoveryItems
         )
     }
 

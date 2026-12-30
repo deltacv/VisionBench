@@ -9,6 +9,8 @@ import com.github.serivesmejia.eocvsim.gui.DialogFactory
 import com.github.serivesmejia.eocvsim.gui.EOCVSimIconLibrary
 import com.github.serivesmejia.eocvsim.gui.Visualizer
 import com.github.serivesmejia.eocvsim.gui.dialog.Output
+import com.github.serivesmejia.eocvsim.gui.dialog.WorkspaceConfigDialog
+import com.github.serivesmejia.eocvsim.gui.util.icon.SwingApiIcons
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.pipeline.compiled.CompiledPipelineManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
@@ -175,6 +177,13 @@ class ProjectHeaderBar : JPanel(BorderLayout(6, 0)), KoinComponent {
         menu.add(JMenuItem("Open Project...").apply {
             addActionListener { visualizer.selectPipelinesWorkspace() }
         })
+        menu.add(JMenuItem("Workspace Settings...", SwingApiIcons.resolve(org.deltacv.eocvsim.plugin.api.ApiIcon.SETTINGS)).apply {
+            isEnabled = !workspaceManager.isDefaultWorkspace
+            addActionListener {
+                WorkspaceConfigDialog(visualizer.frame, workspaceManager).isVisible = true
+                refresh()
+            }
+        })
         menu.add(JMenuItem("Close Project").apply {
             isEnabled = !workspaceManager.isDefaultWorkspace
             addActionListener {
@@ -215,13 +224,13 @@ internal fun buildGroupedPluginMenuItems(
     for ((owner, actions) in grouped) {
         if (actions.size == 1) {
             val action = actions[0]
-            items.add(JMenuItem(action.title, action.icon).apply {
+            items.add(JMenuItem(action.title, SwingApiIcons.resolve(action.apiIcon) ?: action.icon).apply {
                 addActionListener { executeWorkspaceActionWithSwingUi(parentComponent, action, fsProvider()) }
             })
         } else {
             val submenu = JMenu(owner)
             for (action in actions) {
-                submenu.add(JMenuItem(action.title, action.icon).apply {
+                submenu.add(JMenuItem(action.title, SwingApiIcons.resolve(action.apiIcon) ?: action.icon).apply {
                     addActionListener { executeWorkspaceActionWithSwingUi(parentComponent, action, fsProvider()) }
                 })
             }

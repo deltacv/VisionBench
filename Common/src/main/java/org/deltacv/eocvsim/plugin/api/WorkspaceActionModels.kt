@@ -242,6 +242,7 @@ data class WorkspaceActionDescriptor(
     val id: String,
     val title: String,
     val icon: Icon? = null,
+    val apiIcon: ApiIcon? = null,
     val isEnabled: () -> Boolean = { true },
     val onAction: (projectFs: SandboxFileSystem) -> Unit = {},
     val description: String = "",

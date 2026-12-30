@@ -12,6 +12,7 @@
 	import ProjectsModal from '../lib/components/ProjectsModal.svelte';
 	import WorkspaceActionModal from '../lib/components/WorkspaceActionModal.svelte';
 	import SuperAccessModal from '../lib/components/SuperAccessModal.svelte';
+	import RecoveryModal from '../lib/components/RecoveryModal.svelte';
 	import ToastHost from '../lib/components/ToastHost.svelte';
 	import { showToast } from '../lib/toast.svelte';
 
@@ -22,6 +23,13 @@
 	let copiedStreamUrl = $state(false);
 	let mainView = $state<'stream' | 'split' | 'code'>('stream');
 	let requestedEditorFile = $state<string | null>(null);
+	let dismissedRecoverySig = $state('');
+
+	const recoveryItems = $derived(bench.workspace?.recoveryItems ?? []);
+	const recoverySig = $derived(recoveryItems.map((i) => i.id).join('|'));
+	const visibleRecoveryItems = $derived(
+		recoveryItems.length > 0 && recoverySig !== dismissedRecoverySig ? recoveryItems : []
+	);
 	let splitRightPercent = $state(34);
 	let resizingSplit = $state(false);
 	let mainContainer: HTMLElement | undefined = $state();
@@ -135,6 +143,24 @@
 	onMount(() => {
 		bench.fetchAll();
 		bench.connectWebSocket();
+		const onNotification = (ev: Event) => {
+			const detail = (ev as CustomEvent<{
+				title?: string | null;
+				message?: string;
+				level?: string;
+			}>).detail;
+			if (!detail?.message) return;
+			const kind =
+				detail.level === 'error'
+					? 'error'
+					: detail.level === 'success'
+						? 'success'
+						: 'info';
+			const text = detail.title ? `${detail.title}: ${detail.message}` : detail.message;
+			showToast(text, kind);
+		};
+		window.addEventListener('visionbench:notification', onNotification);
+		return () => window.removeEventListener('visionbench:notification', onNotification);
 	});
 </script>
 
@@ -249,6 +275,7 @@
 							activeSource={bench.status?.activeSource ?? ''}
 							pipelines={bench.pipelines}
 							activePipelineIndex={bench.status?.activePipelineIndex ?? -1}
+							activePipelineName={bench.status?.activePipeline ?? ''}
 							pipelineControl={bench.status?.pipelineControl ?? null}
 							workspaceActions={bench.workspace?.actions ?? []}
 							onSelectSource={bench.selectSource}
@@ -304,6 +331,25 @@
 	<SuperAccessModal
 		prompt={bench.pendingSuperAccessPrompts[0] ?? null}
 		onRespond={bench.respondToSuperAccess}
+	/>
+
+	<RecoveryModal
+		items={visibleRecoveryItems}
+		onRecover={async (ids) => {
+			const ok = await bench.recoverWorkspaceItems(ids);
+			if (ok) {
+				showToast(`Recovered ${ids.length} unsaved file${ids.length === 1 ? '' : 's'}`, 'success');
+			} else {
+				showToast('Failed to recover selected items', 'error');
+			}
+		}}
+		onDiscardAll={async () => {
+			await bench.discardWorkspaceRecovery();
+			showToast('Discarded recovery snapshots', 'info');
+		}}
+		onDismiss={() => {
+			dismissedRecoverySig = recoverySig;
+		}}
 	/>
 
 	<ToastHost />

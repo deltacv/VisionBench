@@ -1767,15 +1767,27 @@
 							onChange={updateWorkspaceConfigContent}
 						/>
 					</div>
-				{:else if activeFileHandler && activeInteractiveMode === 'ui' && activePath}
-					<div class="absolute inset-0 z-10 bg-[#1e1e1e]">
-						{#if loadingHostedEditor || hostedEditorPath !== activePath || !hostedEditorBasePath}
+				{/if}
+				{#if hostedEditorBasePath}
+					{@const showHostedCanvas =
+						!isWorkspaceConfigActive &&
+						Boolean(activeFileHandler && activeInteractiveMode === 'ui' && activePath)}
+					{@const showHostedLoading = loadingHostedEditor || hostedEditorPath !== activePath}
+					<div class="absolute inset-0 z-10 bg-[#1e1e1e]" class:hidden={!showHostedCanvas}>
+						{#if showHostedLoading}
 							<div class="w-full h-full flex items-center justify-center text-xs text-zinc-400">
-								Starting {activeFileHandler.label}...
+								Starting {activeFileHandler?.label ?? 'editor'}...
 							</div>
-						{:else}
-							<HostedCanvasEditor basePath={hostedEditorBasePath} />
 						{/if}
+						<div class="w-full h-full" class:hidden={showHostedLoading}>
+							<HostedCanvasEditor basePath={hostedEditorBasePath} />
+						</div>
+					</div>
+				{:else if !isWorkspaceConfigActive && activeFileHandler && activeInteractiveMode === 'ui' && activePath}
+					<div class="absolute inset-0 z-10 bg-[#1e1e1e]">
+						<div class="w-full h-full flex items-center justify-center text-xs text-zinc-400">
+							Starting {activeFileHandler.label}...
+						</div>
 					</div>
 				{/if}
 				<div bind:this={editorContainer} class="w-full h-full"></div>

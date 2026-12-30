@@ -143,6 +143,13 @@ export function createBenchClient() {
 						);
 					}
 					break;
+				case 'notification':
+					if (typeof window !== 'undefined' && msg.data?.message) {
+						window.dispatchEvent(
+							new CustomEvent('visionbench:notification', { detail: msg.data })
+						);
+					}
+					break;
 				case 'tunablesUpdated':
 					tunables = msg.data.fields ?? [];
 					break;
@@ -219,6 +226,28 @@ export function createBenchClient() {
 
 	async function triggerBuild() {
 		await fetch('/api/workspace/build', { method: 'POST' });
+	}
+
+	async function recoverWorkspaceItems(ids: string[]): Promise<boolean> {
+		const res = await fetch('/api/workspace/recovery/recover', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ ids })
+		});
+		const data = await res.json().catch(() => null);
+		if (data?.workspace) workspace = data.workspace;
+		return res.ok;
+	}
+
+	async function discardWorkspaceRecovery(ids?: string[]): Promise<boolean> {
+		const res = await fetch('/api/workspace/recovery/discard', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(ids ? { ids } : {})
+		});
+		const data = await res.json().catch(() => null);
+		if (data?.workspace) workspace = data.workspace;
+		return res.ok;
 	}
 
 	async function executeActionRequest(
@@ -301,6 +330,8 @@ export function createBenchClient() {
 		toggleOverlay,
 		releasePipelineControl,
 		triggerBuild,
+		recoverWorkspaceItems,
+		discardWorkspaceRecovery,
 		executeWorkspaceAction,
 		executePipelineAction,
 		updateTunable,

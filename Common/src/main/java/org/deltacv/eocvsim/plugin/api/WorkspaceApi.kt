@@ -109,6 +109,12 @@ abstract class WorkspaceApi(owner: EOCVSimPlugin) : Api(owner) {
     /** Notifies the host (e.g. web UI) that an interactive file editor's dirty/unsaved state changed. */
     open fun notifyFileEditorDirtyChanged(relativePath: String, dirty: Boolean) {}
 
+    /** Publishes pending unsaved recovery items owned by this plugin for the active workspace. */
+    open fun setRecoveryItems(items: List<WorkspaceRecoveryItem>) {}
+
+    /** Clears all pending recovery items owned by this plugin. */
+    open fun clearRecoveryItems() {}
+
     // =====================================================================
     // Privileged host-path operations (require SuperAccess)
     // =====================================================================

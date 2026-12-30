@@ -24,6 +24,7 @@ export interface Status {
 
 export interface PipelineActionInfo {
 	label: string;
+	icon?: string | null;
 	tooltip?: string | null;
 	confirmMessage?: string | null;
 	destructive?: boolean;
@@ -128,6 +129,7 @@ export interface WorkspaceActionFieldInfo {
 export interface WorkspaceActionInfo {
 	id: string;
 	title: string;
+	icon?: string | null;
 	owner: string;
 	description?: string;
 	submitLabel?: string;
@@ -142,6 +144,14 @@ export interface ProjectListItem {
 	hasConfig: boolean;
 }
 
+export interface WorkspaceRecoveryItemInfo {
+	id: string;
+	label: string;
+	path: string;
+	timestampMs: number;
+	owner: string;
+}
+
 export interface WorkspaceData {
 	name: string;
 	isDefault: boolean;
@@ -152,6 +162,7 @@ export interface WorkspaceData {
 	projects: ProjectListItem[];
 	templates: WorkspaceTemplateInfo[];
 	actions: WorkspaceActionInfo[];
+	recoveryItems?: WorkspaceRecoveryItemInfo[];
 }
 
 export interface SuperAccessPromptInfo {
