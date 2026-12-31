@@ -20,9 +20,8 @@ dependencies {
     implementation "org.slf4j:slf4j-api:$slf4j_version"
     implementation 'org.jetbrains.kotlin:kotlin-stdlib'
 
-    implementation("org.jetbrains.skiko:skiko-awt-runtime-windows-x64:$skiko_version")
-    implementation("org.jetbrains.skiko:skiko-awt-runtime-linux-x64:$skiko_version")
-    implementation("org.jetbrains.skiko:skiko-awt-runtime-linux-arm64:$skiko_version")
-    implementation("org.jetbrains.skiko:skiko-awt-runtime-macos-x64:$skiko_version")
-    implementation("org.jetbrains.skiko:skiko-awt-runtime-macos-arm64:$skiko_version")
+    implementation("org.jetbrains.skiko:skiko-awt:$skiko_version")
+    rootProject.ext.skikoRuntimeArtifacts.each { dep ->
+        testRuntimeOnly(dep)
+    }
 }

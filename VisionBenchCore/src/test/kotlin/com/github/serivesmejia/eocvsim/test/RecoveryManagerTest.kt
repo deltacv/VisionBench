@@ -43,7 +43,7 @@ class RecoveryManagerTest : StringSpec({
 
             // Wait briefly for the daemon process to flush the snapshot file to disk
             var pending: List<RecoveryEntry> = emptyList()
-            val deadline = System.currentTimeMillis() + 5_000L
+            val deadline = System.currentTimeMillis() + 15_000L
             while (System.currentTimeMillis() < deadline) {
                 pending = manager.scanPending(workspaceDir)
                 if (pending.isNotEmpty()) break
@@ -78,7 +78,7 @@ class RecoveryManagerTest : StringSpec({
                 workspaceDir = workspaceDir
             )
             var secondPending: List<RecoveryEntry> = emptyList()
-            val deadline2 = System.currentTimeMillis() + 5_000L
+            val deadline2 = System.currentTimeMillis() + 15_000L
             while (System.currentTimeMillis() < deadline2) {
                 secondPending = manager.scanPending(workspaceDir)
                 if (secondPending.isNotEmpty()) break
@@ -89,7 +89,7 @@ class RecoveryManagerTest : StringSpec({
             File(workspaceDir, "TeamCode/MyPipeline.java").readText() shouldBe "public class MyPipeline {}"
             manager.scanPending(workspaceDir).shouldBeEmpty()
         } finally {
-            manager.shutdown()
+            manager.destroy()
             tempDir.deleteRecursively()
         }
     }

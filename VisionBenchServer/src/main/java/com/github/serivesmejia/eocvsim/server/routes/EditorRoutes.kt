@@ -31,6 +31,7 @@ class EditorRoutes(
         val TEXT_EXTENSIONS = setOf(
             "java", "kt", "gradle", "json", "xml", "md", "txt", "properties", "yml", "yaml", "paperproj"
         )
+        const val MAX_EDITABLE_FILE_BYTES = 2L * 1024L * 1024L
     }
 
     override fun register(javalin: Javalin) {
@@ -75,12 +76,16 @@ class EditorRoutes(
 
         javalin.get("/api/editor/file") { ctx ->
             val relPath = ctx.queryParam("path")?.trim().orEmpty()
-            val target = resolveSafeFile(relPath) ?: run {
+            val target = resolveEditableFile(relPath) ?: run {
                 ctx.status(400).json(mapOf("error" to "Invalid file path"))
                 return@get
             }
             if (!target.exists() || !target.isFile) {
                 ctx.status(404).json(mapOf("error" to "File not found: $relPath"))
+                return@get
+            }
+            if (target.length() > MAX_EDITABLE_FILE_BYTES) {
+                ctx.status(413).json(mapOf("error" to "File exceeds maximum editable size"))
                 return@get
             }
 
@@ -102,7 +107,7 @@ class EditorRoutes(
                 return@put
             }
 
-            val target = resolveSafeFile(relPath) ?: run {
+            val target = resolveEditableFile(relPath) ?: run {
                 ctx.status(400).json(mapOf("error" to "Invalid file path"))
                 return@put
             }
@@ -122,7 +127,7 @@ class EditorRoutes(
             }
 
             val normalized = rawPath.replace('\\', '/').trimStart('/')
-            val target = resolveSafeFile(normalized) ?: run {
+            val target = resolveEditableFile(normalized) ?: run {
                 ctx.status(400).json(mapOf("error" to "Invalid file path"))
                 return@post
             }
@@ -142,7 +147,7 @@ class EditorRoutes(
 
         javalin.delete("/api/editor/file") { ctx ->
             val relPath = ctx.queryParam("path")?.trim().orEmpty()
-            val target = resolveSafeFile(relPath) ?: run {
+            val target = resolveEditableFile(relPath) ?: run {
                 ctx.status(400).json(mapOf("error" to "Invalid file path"))
                 return@delete
             }
@@ -161,11 +166,11 @@ class EditorRoutes(
             val fromNorm = fromRaw.replace('\\', '/').trimStart('/')
             val toNorm = toRaw.replace('\\', '/').trimStart('/')
 
-            val fromFile = resolveSafeFile(fromNorm) ?: run {
+            val fromFile = resolveEditableFile(fromNorm) ?: run {
                 ctx.status(400).json(mapOf("error" to "Invalid source path"))
                 return@post
             }
-            val toFile = resolveSafeFile(toNorm) ?: run {
+            val toFile = resolveEditableFile(toNorm) ?: run {
                 ctx.status(400).json(mapOf("error" to "Invalid target path"))
                 return@post
             }
@@ -263,7 +268,7 @@ class EditorRoutes(
 
         javalin.get("/api/editor/file-handlers/dirty") { ctx ->
             val relPath = ctx.queryParam("path")?.trim()?.replace('\\', '/')?.trimStart('/').orEmpty()
-            if (relPath.isEmpty()) {
+            if (relPath.isEmpty() || resolveSafeFile(relPath) == null) {
                 ctx.json(mapOf("dirty" to false))
                 return@get
             }
@@ -299,7 +304,7 @@ class EditorRoutes(
         javalin.post("/api/editor/file-handlers/discard") { ctx ->
             val body = if (ctx.body().isNotBlank()) mapper.readTree(ctx.body()) else null
             val relPath = body?.get("path")?.asText()?.trim()?.replace('\\', '/')?.trimStart('/').orEmpty()
-            if (relPath.isNotEmpty()) {
+            if (relPath.isNotEmpty() && resolveSafeFile(relPath) != null) {
                 workspaceManager.findFileEditorForPath(relPath)?.onDiscard?.invoke(relPath)
             }
             ctx.json(mapOf("ok" to true))
@@ -308,11 +313,21 @@ class EditorRoutes(
         javalin.post("/api/editor/file-handlers/close") { ctx ->
             val body = if (ctx.body().isNotBlank()) mapper.readTree(ctx.body()) else null
             val relPath = body?.get("path")?.asText()?.trim()?.replace('\\', '/')?.trimStart('/').orEmpty()
-            if (relPath.isNotEmpty()) {
+            if (relPath.isNotEmpty() && resolveSafeFile(relPath) != null) {
                 workspaceManager.findFileEditorForPath(relPath)?.onClose?.invoke(relPath)
             }
             ctx.json(mapOf("ok" to true))
         }
+    }
+
+    private fun resolveEditableFile(relPath: String): File? {
+        val normalized = relPath.replace('\\', '/').trimStart('/')
+        if (normalized == "eocvsim_workspace.json") return null
+        val segments = normalized.split('/')
+        if (segments.any { it in IGNORED_DIRS }) return null
+        val ext = normalized.substringAfterLast('.', "").lowercase()
+        if (ext.isEmpty() || ext !in TEXT_EXTENSIONS) return null
+        return resolveSafeFile(normalized)
     }
 
     private fun resolveSafeFile(relPath: String): File? {

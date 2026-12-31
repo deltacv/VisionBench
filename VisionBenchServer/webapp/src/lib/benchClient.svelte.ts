@@ -45,53 +45,95 @@ export function createBenchClient() {
 	}
 
 	async function fetchAll() {
-		const [statusRes, pipesRes, sourcesRes, tunablesRes, workspaceRes] = await Promise.all([
-			fetch('/api/status'),
-			fetch('/api/pipelines'),
-			fetch('/api/sources'),
-			fetch('/api/tunables'),
-			fetch('/api/workspace')
-		]);
-		pollSuperAccessDaemon();
-		if (statusRes.ok) {
-			const s: Status = await statusRes.json();
-			status = s;
-			pushFpsSample(s.fps);
-		}
-		if (pipesRes.ok) {
-			const data = await pipesRes.json();
-			pipelines = data.pipelines ?? [];
-		}
-		if (sourcesRes.ok) {
-			const data = await sourcesRes.json();
-			sources = data.sources ?? [];
-			sourceItems = data.items ?? [];
-		}
-		if (tunablesRes.ok) {
-			tunables = await tunablesRes.json();
-		}
-		if (workspaceRes.ok) {
-			workspace = await workspaceRes.json();
+		try {
+			const [statusRes, pipesRes, sourcesRes, tunablesRes, workspaceRes] = await Promise.all([
+				fetch('/api/status'),
+				fetch('/api/pipelines'),
+				fetch('/api/sources'),
+				fetch('/api/tunables'),
+				fetch('/api/workspace')
+			]);
+			pollSuperAccessDaemon();
+			if (statusRes.ok) {
+				const s: Status = await statusRes.json();
+				status = s;
+				pushFpsSample(s.fps);
+			}
+			if (pipesRes.ok) {
+				const data = await pipesRes.json();
+				pipelines = data.pipelines ?? [];
+			}
+			if (sourcesRes.ok) {
+				const data = await sourcesRes.json();
+				sources = data.sources ?? [];
+				sourceItems = data.items ?? [];
+			}
+			if (tunablesRes.ok) {
+				tunables = await tunablesRes.json();
+			}
+			if (workspaceRes.ok) {
+				workspace = await workspaceRes.json();
+			}
+		} catch {
+			// Ignore initial fetch network errors; WebSocket reconnect will re-sync
 		}
 	}
 
 	async function refreshWorkspace() {
-		const res = await fetch('/api/workspace');
-		if (res.ok) {
-			workspace = await res.json();
+		try {
+			const res = await fetch('/api/workspace');
+			if (res.ok) {
+				workspace = await res.json();
+			}
+		} catch {
+			// Ignore network errors
+		}
+	}
+
+	let wsDisposed = false;
+	let activeWs: WebSocket | null = null;
+	let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function disconnectWebSocket() {
+		wsDisposed = true;
+		if (wsReconnectTimer) {
+			clearTimeout(wsReconnectTimer);
+			wsReconnectTimer = null;
+		}
+		if (activeWs) {
+			activeWs.close();
+			activeWs = null;
 		}
 	}
 
 	function connectWebSocket() {
+		wsDisposed = false;
+		if (wsReconnectTimer) {
+			clearTimeout(wsReconnectTimer);
+			wsReconnectTimer = null;
+		}
+		if (activeWs && (activeWs.readyState === WebSocket.OPEN || activeWs.readyState === WebSocket.CONNECTING)) {
+			return;
+		}
 		const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 		const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+		activeWs = ws;
 
 		ws.onopen = () => {
+			if (wsDisposed) {
+				ws.close();
+				return;
+			}
 			pollSuperAccessDaemon();
 		};
 
 		ws.onmessage = (ev) => {
-			const msg = JSON.parse(ev.data);
+			let msg: { type?: string; data?: any; status?: any; tunables?: any; workspace?: any; superAccessPending?: any };
+			try {
+				msg = JSON.parse(ev.data);
+			} catch {
+				return;
+			}
 			switch (msg.type) {
 				case 'snapshot':
 					status = msg.status;
@@ -123,8 +165,11 @@ export function createBenchClient() {
 					break;
 				case 'pipelineListRefresh':
 					fetch('/api/pipelines')
-						.then((r) => r.json())
-						.then((d) => (pipelines = d.pipelines ?? []));
+						.then((r) => (r.ok ? r.json() : null))
+						.then((d) => {
+							if (d) pipelines = d.pipelines ?? [];
+						})
+						.catch(() => {});
 					break;
 				case 'sourcesUpdated':
 					sources = msg.data.sources ?? [];
@@ -179,7 +224,10 @@ export function createBenchClient() {
 		};
 
 		ws.onclose = () => {
-			setTimeout(connectWebSocket, 1500);
+			if (activeWs === ws) activeWs = null;
+			if (!wsDisposed) {
+				wsReconnectTimer = setTimeout(connectWebSocket, 1500);
+			}
 		};
 	}
 
@@ -323,6 +371,7 @@ export function createBenchClient() {
 		fetchAll,
 		refreshWorkspace,
 		connectWebSocket,
+		disconnectWebSocket,
 		selectPipeline,
 		selectSource,
 		deleteSource,

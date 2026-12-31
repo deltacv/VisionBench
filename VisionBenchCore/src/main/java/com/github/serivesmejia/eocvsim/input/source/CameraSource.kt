@@ -243,6 +243,11 @@ class CameraSource : InputSource, KoinComponent {
 
                 if (isPaused) {
                     consecutiveFailures = 0
+                    try {
+                        Thread.sleep(50)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
                     continue
                 }
 
@@ -338,10 +343,12 @@ class CameraSource : InputSource, KoinComponent {
         val thread = captureThread
         captureThread = null
         thread?.interrupt()
-        closeCameraAndSink()
+        synchronized(frameLock) {
+            closeCameraAndSink()
+        }
         if (thread != null && thread !== Thread.currentThread()) {
             try {
-                thread.join(500)
+                thread.join(2000)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }

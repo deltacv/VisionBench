@@ -223,6 +223,8 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
             val listModel = DefaultListModel<String>()
             val query = filterField.text.trim().lowercase()
 
+            val prevSelected = sourceSelector.selectedValue
+
             inputSourceManager.sortedInputSources.forEach { source ->
                 if (query.isEmpty() || source.name.lowercase().contains(query)) {
                     listModel.addElement(source.name)
@@ -235,7 +237,12 @@ class SourceSelectorPanel : JPanel(), KoinComponent {
             sourceSelector.revalidate()
             sourceSelectorScroll.revalidate()
 
-            sourceSelector.selectedIndex = 0
+            val restoredIdx = if (prevSelected != null) getIndexOf(prevSelected) else -1
+            if (restoredIdx >= 0) {
+                sourceSelector.selectedIndex = restoredIdx
+            } else if (listModel.size > 0) {
+                sourceSelector.selectedIndex = 0
+            }
         }
     }
 

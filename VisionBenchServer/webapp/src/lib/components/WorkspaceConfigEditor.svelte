@@ -325,7 +325,12 @@
 				id={`cfg-${draftKey}`}
 				type="number"
 				value={getFieldNumber(source, field)}
-				oninput={(e) => onSetValue(Number(e.currentTarget.value))}
+				oninput={(e) => {
+					const raw = e.currentTarget.value.trim();
+					if (raw === '') return;
+					const n = Number(raw);
+					if (Number.isFinite(n)) onSetValue(n);
+				}}
 				class="mt-1 max-w-md rounded-md border border-zinc-700/80 bg-zinc-950 px-2.5 py-1.5 text-xs font-mono text-zinc-100 focus:border-sky-500 focus:outline-none"
 			/>
 		</div>

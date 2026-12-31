@@ -116,44 +116,52 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
     val isDefaultWorkspace: Boolean
         get() = isDefaultWorkspaceFolder(workspaceFile)
 
+    private val workspaceLock = Any()
+
     /**
      * The current workspace directory
      */
     var workspaceFile = File(".")
         set(value) {
-            val normalizedNew = value.toPath().toAbsolutePath().normalize()
-            val normalizedOld = field.toPath().toAbsolutePath().normalize()
-            val changed = !isWorkspaceInitialized || normalizedNew != normalizedOld
+            val changed: Boolean
+            synchronized(workspaceLock) {
+                val normalizedNew = value.toPath().toAbsolutePath().normalize()
+                val normalizedOld = field.toPath().toAbsolutePath().normalize()
+                changed = !isWorkspaceInitialized || normalizedNew != normalizedOld
 
-            field = value
-            isWorkspaceInitialized = true
-            workspaceConfigLoader.workspaceFile = value
+                field = value
+                isWorkspaceInitialized = true
+                workspaceConfigLoader.workspaceFile = value
 
-            // 1. Load or create WorkspaceConfig BEFORE watcher / events
-            synchronized(configLock) {
-                cachedWorkspConfig = workspaceConfigLoader.loadWorkspaceConfig()
-                if (cachedWorkspConfig == null) {
-                    cachedWorkspConfig = WorkspaceConfig()
+                // 1. Load or create WorkspaceConfig BEFORE watcher / events
+                synchronized(configLock) {
+                    cachedWorkspConfig = workspaceConfigLoader.loadWorkspaceConfig()
+                    if (cachedWorkspConfig == null) {
+                        cachedWorkspConfig = WorkspaceConfig()
 
-                    if (workspaceConfigLoader.workspaceConfigFile.exists())
-                        logger.warn("Recreating workspace config file, old one failed to parse")
-                    else
-                        logger.info("Creating workspace config file...")
+                        if (workspaceConfigLoader.workspaceConfigFile.exists())
+                            logger.warn("Recreating workspace config file, old one failed to parse")
+                        else
+                            logger.info("Creating workspace config file...")
 
-                    workspaceConfigLoader.saveWorkspaceConfig(cachedWorkspConfig!!)
-                } else {
-                    logger.info("Loaded workspace config successfully")
+                        workspaceConfigLoader.saveWorkspaceConfig(cachedWorkspConfig!!)
+                    } else {
+                        logger.info("Loaded workspace config successfully")
+                    }
+                }
+
+                if (changed) {
+                    configManager.config.workspacePath = value.absolutePath
+                    updateRecentWorkspaces(value)
+                    configManager.saveToFile()
+
+                    logger.info("Set current workspace to ${value.absolutePath}")
+
+                    restartFileWatcher()
                 }
             }
 
             if (changed) {
-                configManager.config.workspacePath = value.absolutePath
-                updateRecentWorkspaces(value)
-                configManager.saveToFile()
-
-                logger.info("Set current workspace to ${value.absolutePath}")
-
-                restartFileWatcher()
                 onWorkspaceChange.run()
             }
         }

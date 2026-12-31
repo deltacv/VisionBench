@@ -55,6 +55,24 @@ ext {
     wpilibNativeName = wpilibTools.platformMapper.currentPlatform.platformName;
     jniPlatform = wpilibTools.platformMapper.wpilibClassifier;
 
+    skikoRuntimeArtifacts = {
+        switch (wpilibNativeName) {
+            case 'winx86-64':
+                return ["org.jetbrains.skiko:skiko-awt-runtime-windows-x64:$skiko_version"]
+            case 'linuxx86-64':
+                return ["org.jetbrains.skiko:skiko-awt-runtime-linux-x64:$skiko_version"]
+            case 'linuxarm64':
+                return ["org.jetbrains.skiko:skiko-awt-runtime-linux-arm64:$skiko_version"]
+            case 'osxuniversal':
+                return [
+                    "org.jetbrains.skiko:skiko-awt-runtime-macos-x64:$skiko_version",
+                    "org.jetbrains.skiko:skiko-awt-runtime-macos-arm64:$skiko_version"
+                ]
+            default:
+                throw new GradleException("Unsupported WPILib platform for Skiko runtime mapping: $wpilibNativeName")
+        }
+    }()
+
     println("Building for platform " + jniPlatform + " wpilib: " + wpilibNativeName)
     println("Using WPILib: " + wpilibVersion)
     println("Using OpenCV: " + opencvVersion)

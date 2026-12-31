@@ -432,20 +432,12 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     }
 
     private var wasBuildRunning = false
-    private val pipelineInputMat by lazy { Mat() }
+    private var pipelineInputMat: Mat? = null
 
     override suspend fun run() {
         checkControlWatchdog()
         val telemetry = currentTelemetry
         onUpdate.run()
-
-        if (activePipelineContexts.isNotEmpty()) {
-            for (activeContext in activePipelineContexts) {
-                if (!activeContext.isActive) {
-                    activePipelineContexts.remove(activeContext)
-                }
-            }
-        }
 
         if (telemetry is EOCVSimTelemetryImpl) {
             if (compiledPipelineManager.isBuildRunning) {
@@ -476,10 +468,13 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
         }
 
         val sourceMat = inputSourceManager.lastMatFromSource
-        if (sourceMat != null && !sourceMat.empty()) {
-            sourceMat.copyTo(pipelineInputMat)
+        val inputMat = if (sourceMat != null && !sourceMat.empty()) {
+            val buf = pipelineInputMat ?: Mat().also { pipelineInputMat = it }
+            sourceMat.copyTo(buf)
+            buf
+        } else {
+            null
         }
-        val inputMat = if (sourceMat != null && !sourceMat.empty()) pipelineInputMat else null
 
         pipelineStatisticsCalculator.newPipelineFrameStart()
 
@@ -591,6 +586,8 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
                 pipelineJob.join()
             }
         } catch (_: TimeoutCancellationException) {
+            // Drop reference to pipelineInputMat so the still-running timed-out job cannot race with the next frame
+            pipelineInputMat = null
             //oops, pipeline ran out of time! we'll fall back
             //to default pipeline to avoid further issues.
             requestForceChangePipeline(0)
@@ -818,7 +815,10 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
 
         if (applyStaticSnapshot) staticSnapshot?.transferTo(reflectTarget!!)
 
-        currentPipelineContext?.close()
+        currentPipelineContext?.let { prev ->
+            activePipelineContexts.remove(prev)
+            prev.close()
+        }
         currentPipelineContext = newSingleThreadContext("Pipeline-$currentPipelineName")
         activePipelineContexts.add(currentPipelineContext!!)
 
@@ -867,6 +867,10 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
             currentPipelineData = null
             currentPipelineIndex = -1
             currentPipelineName = ""
+            currentPipelineContext?.let { prev ->
+                activePipelineContexts.remove(prev)
+                prev.close()
+            }
             currentPipelineContext = null
             onPipelineChange.run()
             return
@@ -891,6 +895,11 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
      * not in the requested pipeline right now.
      */
     fun changePipelineAnonymous(clazz: Class<*>) {
+        val ctrl = activeControlInfo
+        if (ctrl != null) {
+            logger.warn("Ignoring changePipelineAnonymous(${clazz.name}) while pipeline is controlled by ${ctrl.ownerLabel} (${ctrl.ownerNamespace})")
+            return
+        }
         if (currentPipeline != null && currentPipeline!!::class.java == clazz) return
 
         forceChangePipelineAnonymous(clazz)

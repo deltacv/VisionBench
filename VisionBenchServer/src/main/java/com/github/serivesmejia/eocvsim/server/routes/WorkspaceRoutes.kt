@@ -164,11 +164,16 @@ class WorkspaceRoutes(
                 return@get
             }
 
-            val zipBytes = zipProjectDirectory(projectDir)
-            val downloadName = "${projectDir.name}.zip"
-            ctx.contentType("application/zip")
-            ctx.header("Content-Disposition", "attachment; filename=\"$downloadName\"")
-            ctx.result(zipBytes)
+            val tempZip = Files.createTempFile("visionbench-export-", ".zip")
+            try {
+                zipProjectDirectory(projectDir, tempZip)
+                val safeDownloadName = projectDir.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "project" } + ".zip"
+                ctx.contentType("application/zip")
+                ctx.header("Content-Disposition", "attachment; filename=\"$safeDownloadName\"")
+                Files.newInputStream(tempZip).use { it.copyTo(ctx.outputStream()) }
+            } finally {
+                runCatching { Files.deleteIfExists(tempZip) }
+            }
         }
 
         javalin.post("/api/workspace/import") { ctx ->
@@ -423,16 +428,16 @@ class WorkspaceRoutes(
         return resolved
     }
 
-    private fun zipProjectDirectory(rootDir: File): ByteArray {
+    private fun zipProjectDirectory(rootDir: File, targetZip: java.nio.file.Path) {
         val rootPath = rootDir.canonicalFile.toPath()
-        val baos = ByteArrayOutputStream()
-        ZipOutputStream(baos).use { zos ->
+        ZipOutputStream(Files.newOutputStream(targetZip)).use { zos ->
             Files.walk(rootPath).use { stream ->
                 stream.forEach { path ->
                     if (path == rootPath) return@forEach
                     val rel = rootPath.relativize(path)
-                    val firstSegment = rel.getName(0).toString()
-                    if (firstSegment in EXPORT_IGNORED_DIRS) return@forEach
+                    for (i in 0 until rel.nameCount) {
+                        if (rel.getName(i).toString() in EXPORT_IGNORED_DIRS) return@forEach
+                    }
 
                     val entryName = rel.toString().replace('\\', '/') + if (Files.isDirectory(path)) "/" else ""
                     if (Files.isDirectory(path)) {
@@ -446,14 +451,23 @@ class WorkspaceRoutes(
                 }
             }
         }
-        return baos.toByteArray()
     }
 
     private fun extractZipSafely(input: java.io.InputStream, targetDir: File) {
         val targetPath = targetDir.canonicalFile.toPath()
+        val maxEntries = 5_000
+        val maxTotalBytes = 256L * 1024L * 1024L
+        var entryCount = 0
+        var totalBytes = 0L
+        val buffer = ByteArray(8192)
+
         ZipInputStream(input).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
+                entryCount++
+                if (entryCount > maxEntries) {
+                    throw IllegalArgumentException("Zip exceeds maximum entry count ($maxEntries)")
+                }
                 val entryName = entry.name.replace('\\', '/').trimStart('/')
                 if (entryName.isNotEmpty()) {
                     val destPath = targetPath.resolve(entryName).normalize()
@@ -464,7 +478,17 @@ class WorkspaceRoutes(
                         Files.createDirectories(destPath)
                     } else {
                         Files.createDirectories(destPath.parent)
-                        Files.copy(zis, destPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                        Files.newOutputStream(destPath).use { out ->
+                            while (true) {
+                                val read = zis.read(buffer)
+                                if (read <= 0) break
+                                totalBytes += read
+                                if (totalBytes > maxTotalBytes) {
+                                    throw IllegalArgumentException("Zip exceeds maximum uncompressed size ($maxTotalBytes bytes)")
+                                }
+                                out.write(buffer, 0, read)
+                            }
+                        }
                     }
                 }
                 zis.closeEntry()
@@ -477,19 +501,24 @@ class WorkspaceRoutes(
         if (topEntries.size == 1 && topEntries[0].isDirectory && !File(targetDir, "eocvsim_workspace.json").exists()) {
             val nested = topEntries[0]
             if (File(nested, "eocvsim_workspace.json").exists()) {
-                nested.listFiles()?.forEach { child ->
-                    val dest = File(targetDir, child.name)
-                    if (!child.renameTo(dest)) {
-                        child.copyRecursively(dest, overwrite = true)
-                        child.deleteRecursively()
+                val staged = File(targetDir, ".unwrap_${System.nanoTime()}")
+                if (nested.renameTo(staged)) {
+                    staged.listFiles()?.forEach { child ->
+                        val dest = File(targetDir, child.name)
+                        if (!child.renameTo(dest)) {
+                            child.copyRecursively(dest, overwrite = true)
+                            child.deleteRecursively()
+                        }
                     }
+                    staged.deleteRecursively()
                 }
-                nested.deleteRecursively()
             }
         }
     }
 
-    private fun getOrCreateActionFs(): SandboxFileSystem {
+    private val actionFsLock = Any()
+
+    private fun getOrCreateActionFs(): SandboxFileSystem = synchronized(actionFsLock) {
         val currentRoot = workspaceManager.workspaceFile.toPath().toAbsolutePath().normalize()
         val existing = cachedActionFs
         if (existing != null && existing.isOpen && cachedActionFsRoot == currentRoot) {

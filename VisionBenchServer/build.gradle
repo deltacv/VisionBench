@@ -9,6 +9,9 @@ apply from: '../build.common.gradle'
 dependencies {
     api project(':VisionBenchCore')
     runtimeOnly files(project(':VisionBenchCore').tasks.named('assembleNativeResourcesMain'))
+    rootProject.ext.skikoRuntimeArtifacts.each { dep ->
+        runtimeOnly(dep)
+    }
     implementation 'io.javalin:javalin:6.7.0'
 
     testImplementation "io.kotest:kotest-runner-junit5:5.7.2"

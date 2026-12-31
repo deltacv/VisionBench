@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { CameraDeviceInfo } from '../types';
 
 	let {
@@ -68,17 +69,23 @@
 		return Array.from(seen);
 	});
 
+	let wasOpen = false;
+
 	$effect(() => {
-		if (open) {
+		if (open && !wasOpen) {
 			createSourceError = null;
 			sourceName = '';
 			filePath = '';
 			httpUrl = '';
 			sourceWidth = 0;
 			sourceHeight = 0;
-			if (createSourceType === 'camera' && cameras.length === 0) {
-				refreshCameras();
-			}
+		}
+		wasOpen = open;
+	});
+
+	$effect(() => {
+		if (open && createSourceType === 'camera' && untrack(() => cameras.length === 0 && !loadingCameras)) {
+			refreshCameras();
 		}
 	});
 

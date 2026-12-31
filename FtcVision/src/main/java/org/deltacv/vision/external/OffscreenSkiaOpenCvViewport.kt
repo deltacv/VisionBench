@@ -198,15 +198,23 @@ class OffscreenSkiaOpenCvViewport(
         workerRunning = false
         synchronized(renderLock) {
             renderLock.notifyAll()
+        }
+        val thread = workerThread
+        workerThread = null
+        thread?.interrupt()
+        if (thread != null && thread !== Thread.currentThread()) {
+            runCatching { thread.join(2000) }
+        }
+        synchronized(renderLock) {
             pendingInputMat?.release()
             pendingInputMat = null
         }
-        workerThread?.interrupt()
-        workerThread = null
 
         synchronized(syncObj) {
             surface?.close()
             skiaBitmap?.close()
+            outputRecycler?.releaseAll()
+            outputRecycler = null
             surface = null
             skiaBitmap = null
             skiaImageInfo = null

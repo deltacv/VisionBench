@@ -6,6 +6,7 @@
 package com.github.serivesmejia.eocvsim.server.routes
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
 import com.github.serivesmejia.eocvsim.tuner.TunableBoolean
 import com.github.serivesmejia.eocvsim.tuner.TunableField
 import com.github.serivesmejia.eocvsim.tuner.TunableNumber
@@ -22,6 +23,7 @@ class TunerRoutes(
 ) : ServerRoutes, KoinComponent {
 
     private val tunerManager: TunerManager by inject()
+    private val pipelineManager: PipelineManager by inject()
     private val onMainLoop: EventHandler by inject(named("onMainLoop"))
 
     override fun register(javalin: Javalin) {
@@ -50,12 +52,24 @@ class TunerRoutes(
                 return@patch
             }
 
+            val parsedNumber = if (tunableValue is TunableNumber) {
+                rawValue.toDoubleOrNull() ?: run {
+                    ctx.status(400).json(mapOf("error" to "Invalid numeric value '$rawValue'"))
+                    return@patch
+                }
+            } else {
+                null
+            }
+
             onMainLoop.once {
                 when (tunableValue) {
-                    is TunableNumber -> tunableValue.setFromGui(rawValue.toDouble())
+                    is TunableNumber -> tunableValue.setFromGui(parsedNumber!!)
                     is TunableBoolean -> tunableValue.setFromGui(rawValue.toBoolean())
                     is TunableString -> tunableValue.setFromGui(rawValue)
                     else -> tunableValue.setAnyFromGui(rawValue)
+                }
+                if (pipelineManager.paused && pipelineManager.activeControlInfo == null) {
+                    pipelineManager.requestSetPaused(false)
                 }
             }
             ctx.json(mapOf("ok" to true, "name" to name, "index" to index))

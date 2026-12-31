@@ -158,6 +158,9 @@ class InputSourceManager : OrchestrableSubsystemBase(), KoinComponent {
 
     override suspend fun destroy() {
         currentInputSource?.close()
+        lastMatFromSource?.release()
+        lastMatFromSource = null
+        matRecycler?.releaseAll()
     }
 
     @JvmOverloads
@@ -195,6 +198,10 @@ class InputSourceManager : OrchestrableSubsystemBase(), KoinComponent {
         val src = sources[sourceName] ?: return
         if (src.isDefault) return
 
+        if (currentInputSource === src) {
+            setInputSource(null)
+        }
+
         sources.remove(sourceName)
 
         inputSourceLoader.deleteInputSource(sourceName)
@@ -219,7 +226,10 @@ class InputSourceManager : OrchestrableSubsystemBase(), KoinComponent {
         val src = if (sourceName == null) {
             NullSource()
         } else {
-            sources[sourceName]
+            sources[sourceName] ?: run {
+                logger.warn("InputSource '$sourceName' not found")
+                return false
+            }
         }
 
         src?.reset()

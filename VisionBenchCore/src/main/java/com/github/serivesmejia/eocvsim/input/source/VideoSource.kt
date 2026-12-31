@@ -95,6 +95,7 @@ class VideoSource @JvmOverloads constructor(
         if (video?.isOpened == true) video!!.release()
 
         if (lastFrame?.isCheckedOut == true) lastFrame!!.returnMat()
+        lastFrame = null
 
         matRecycler?.releaseAll()
 
@@ -106,6 +107,8 @@ class VideoSource @JvmOverloads constructor(
     override fun close() {
         if (video?.isOpened == true) video!!.release()
         if (lastFrame?.isCheckedOut == true) lastFrame!!.returnMat()
+        lastFrame = null
+        matRecycler?.releaseAll()
     }
 
     override fun update(): Mat? {

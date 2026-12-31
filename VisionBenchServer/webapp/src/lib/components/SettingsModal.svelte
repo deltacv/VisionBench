@@ -21,11 +21,15 @@
 
 	async function loadConfig() {
 		settingsError = null;
-		const res = await fetch('/api/config');
-		if (res.ok) {
-			configData = await res.json();
-		} else {
-			settingsError = 'Failed to load configuration';
+		try {
+			const res = await fetch('/api/config');
+			if (res.ok) {
+				configData = await res.json();
+			} else {
+				settingsError = 'Failed to load configuration';
+			}
+		} catch {
+			settingsError = 'Network error loading configuration';
 		}
 	}
 

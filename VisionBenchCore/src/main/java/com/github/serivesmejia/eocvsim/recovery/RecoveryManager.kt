@@ -51,10 +51,17 @@ class RecoveryManager(
     @Volatile
     private var shuttingDown = false
 
+    private val shutdownHook = Thread({
+        shutdown()
+    }, "VisionBench-RecoveryShutdown")
+
     init {
-        Runtime.getRuntime().addShutdownHook(Thread({
-            shutdown()
-        }, "VisionBench-RecoveryShutdown"))
+        Runtime.getRuntime().addShutdownHook(shutdownHook)
+    }
+
+    fun destroy() {
+        runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
+        shutdown()
     }
 
     fun currentWorkspacePath(workspaceDir: File? = null): String {
@@ -266,6 +273,7 @@ class RecoveryManager(
 
             logger.info("Lazily starting VisionBench RecoveryDaemon process")
             val process = ProcessBuilder(args)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.INHERIT)
                 .start()
 
@@ -300,8 +308,11 @@ class RecoveryManager(
     private fun recoverDefaultFile(entry: RecoveryEntry, workspaceDir: File?): Boolean {
         if (workspaceDir == null) return false
         val rel = entry.originalPath.trimStart('/')
-        if (rel.isBlank() || rel.contains("..")) return false
-        val target = File(workspaceDir, rel)
+        if (rel.isBlank()) return false
+        val basePath = workspaceDir.toPath().toAbsolutePath().normalize()
+        val targetPath = basePath.resolve(rel).normalize()
+        if (!targetPath.startsWith(basePath) || targetPath == basePath) return false
+        val target = targetPath.toFile()
         return runCatching {
             target.parentFile?.mkdirs()
             target.writeText(entry.payload, StandardCharsets.UTF_8)

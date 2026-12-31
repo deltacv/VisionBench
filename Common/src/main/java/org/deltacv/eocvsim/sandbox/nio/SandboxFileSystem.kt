@@ -126,6 +126,12 @@ class SandboxFileSystem private constructor(
     override fun close() {
         if (!openFlag) return
         openFlag = false
+        shutdownHook?.let { hook ->
+            if (Thread.currentThread() !== hook) {
+                runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+            }
+            shutdownHook = null
+        }
         if (ownsBackingFs) {
             backingFs.close()
         }
@@ -334,6 +340,15 @@ class SandboxFileSystem private constructor(
         if (Files.isDirectory(real, LinkOption.NOFOLLOW_LINKS)) {
             val entries = Files.walk(real).use { stream ->
                 stream.sorted(Comparator.reverseOrder()).collect(Collectors.toList())
+            }
+            for (entry in entries) {
+                if (isReadOnlyTarget(wrapRealPath(entry))) {
+                    throw java.nio.file.AccessDeniedException(
+                        path.toString(),
+                        null,
+                        "Cannot delete directory containing read-only path"
+                    )
+                }
             }
             for (entry in entries) {
                 Files.deleteIfExists(entry)

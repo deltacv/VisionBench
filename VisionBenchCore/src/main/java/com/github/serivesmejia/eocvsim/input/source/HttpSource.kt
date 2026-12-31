@@ -231,10 +231,12 @@ class HttpSource @JvmOverloads constructor (
         val thread = captureThread
         captureThread = null
         thread?.interrupt()
-        closeStreamAndSink()
+        synchronized(frameLock) {
+            closeStreamAndSink()
+        }
         if (thread != null && thread !== Thread.currentThread()) {
             try {
-                thread.join(500)
+                thread.join(2000)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }

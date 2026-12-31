@@ -14,6 +14,7 @@ import com.github.serivesmejia.eocvsim.input.source.ImageSource
 import com.github.serivesmejia.eocvsim.input.source.VideoSource
 import com.github.serivesmejia.eocvsim.util.SysUtil
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
+import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import io.javalin.Javalin
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -31,6 +32,7 @@ class SourceRoutes(
 ) : ServerRoutes, KoinComponent {
 
     private val inputSourceManager: InputSourceManager by inject()
+    private val workspaceManager: WorkspaceManager by inject()
     private val onMainLoop: EventHandler by inject(named("onMainLoop"))
 
     override fun register(javalin: Javalin) {
@@ -111,30 +113,32 @@ class SourceRoutes(
             val (finalName, source: InputSource) = when (type) {
                 "image" -> {
                     val path = body.get("path")?.asText()?.trim().orEmpty()
-                    if (path.isEmpty() || !File(path).exists()) {
-                        ctx.status(400).json(mapOf("error" to "Image file does not exist"))
+                    val file = resolveAllowedMediaFile(path) ?: run {
+                        ctx.status(400).json(mapOf("error" to "Image file does not exist or is outside allowed directories"))
                         return@post
                     }
                     val w = body.get("width")?.asDouble() ?: 0.0
                     val h = body.get("height")?.asDouble() ?: 0.0
-                    val name = inputSourceManager.tryName(requestedName.ifEmpty { File(path).nameWithoutExtension })
-                    name to ImageSource(path, Size(w, h))
+                    val name = inputSourceManager.tryName(requestedName.ifEmpty { file.nameWithoutExtension })
+                    name to ImageSource(file.absolutePath, Size(w, h))
                 }
                 "video" -> {
                     val path = body.get("path")?.asText()?.trim().orEmpty()
-                    if (path.isEmpty() || !File(path).exists()) {
-                        ctx.status(400).json(mapOf("error" to "Video file does not exist"))
+                    val file = resolveAllowedMediaFile(path) ?: run {
+                        ctx.status(400).json(mapOf("error" to "Video file does not exist or is outside allowed directories"))
                         return@post
                     }
                     val w = body.get("width")?.asDouble() ?: 0.0
                     val h = body.get("height")?.asDouble() ?: 0.0
-                    val name = inputSourceManager.tryName(requestedName.ifEmpty { File(path).nameWithoutExtension })
-                    name to VideoSource(path, Size(w, h))
+                    val name = inputSourceManager.tryName(requestedName.ifEmpty { file.nameWithoutExtension })
+                    name to VideoSource(file.absolutePath, Size(w, h))
                 }
                 "http" -> {
                     val url = body.get("url")?.asText()?.trim().orEmpty()
-                    if (url.isEmpty()) {
-                        ctx.status(400).json(mapOf("error" to "Missing 'url'"))
+                    val parsedUri = runCatching { java.net.URI.create(url) }.getOrNull()
+                    val scheme = parsedUri?.scheme?.lowercase()
+                    if (url.isEmpty() || parsedUri == null || (scheme != "http" && scheme != "https") || parsedUri.host.isNullOrBlank()) {
+                        ctx.status(400).json(mapOf("error" to "Invalid or missing http/https 'url'"))
                         return@post
                     }
                     val name = inputSourceManager.tryName(requestedName.ifEmpty { "HttpCamera" })
@@ -207,6 +211,16 @@ class SourceRoutes(
             }
             ctx.json(mapOf("ok" to true, "deleted" to name))
         }
+    }
+
+    private fun resolveAllowedMediaFile(rawPath: String): File? {
+        if (rawPath.isEmpty()) return null
+        val candidate = runCatching { File(rawPath).canonicalFile }.getOrNull() ?: return null
+        if (!candidate.exists() || !candidate.isFile) return null
+        val uploadsRoot = File(SysUtil.getEOCVSimFolder(), "uploaded_sources").canonicalFile.toPath()
+        val workspaceRoot = workspaceManager.workspaceFile.canonicalFile.toPath()
+        val candidatePath = candidate.toPath()
+        return if (candidatePath.startsWith(uploadsRoot) || candidatePath.startsWith(workspaceRoot)) candidate else null
     }
 
     fun buildSourcesPayload(): Map<String, Any?> = mapOf(

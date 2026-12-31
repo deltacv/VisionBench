@@ -43,8 +43,9 @@
 
 	const streamUrl = $derived.by(() => {
 		if (!bench.status) return '';
+		const proto = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'https:' : 'http:';
 		const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
-		return `http://${host}:${bench.status.mjpegPort}/stream.mjpg?t=${streamNonce}`;
+		return `${proto}//${host}:${bench.status.mjpegPort}/stream.mjpg?t=${streamNonce}`;
 	});
 
 	const fpsSparklinePoints = $derived.by(() => {
@@ -112,9 +113,13 @@
 
 	async function copyStreamUrl() {
 		if (!streamUrl) return;
-		await navigator.clipboard.writeText(streamUrl.split('?')[0]);
-		copiedStreamUrl = true;
-		setTimeout(() => (copiedStreamUrl = false), 1500);
+		try {
+			await navigator.clipboard.writeText(streamUrl.split('?')[0]);
+			copiedStreamUrl = true;
+			setTimeout(() => (copiedStreamUrl = false), 1500);
+		} catch {
+			showToast('Failed to copy stream URL', 'error');
+		}
 	}
 
 	function startSplitResize(e: MouseEvent) {

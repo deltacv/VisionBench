@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import InitializingIndicator from './InitializingIndicator.svelte';
 
 	let {
 		basePath
@@ -11,6 +12,7 @@
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let filePicker: HTMLInputElement | undefined = $state();
 	let statusText = $state<string | null>('Connecting...');
+	let hasFirstFrame = $state(false);
 
 	interface WebGlRendererInstance {
 		renderDrawData(buf: ArrayBuffer): number | bigint;
@@ -51,7 +53,10 @@
 			script.src = src;
 			script.dataset.hostedWebgl = src;
 			script.onload = () => resolve();
-			script.onerror = () => reject(new Error('Failed to load webgl_renderer.js'));
+			script.onerror = () => {
+				script.remove();
+				reject(new Error('Failed to load webgl_renderer.js'));
+			};
 			document.head.appendChild(script);
 		});
 	}
@@ -92,6 +97,7 @@
 		if (!bp || !targetContainer || !targetCanvas || !targetPicker) return;
 
 		cleanupActive?.();
+		hasFirstFrame = false;
 		cleanupActive = mountSession(bp, targetContainer, targetCanvas, targetPicker);
 
 		return () => {
@@ -226,16 +232,20 @@
 						break;
 					}
 					const dpr = getClampedDpr();
-					const cssW = Math.max(1, Math.round(w / dpr));
-					const cssH = Math.max(1, Math.round(h / dpr));
+					const cssW = Math.max(1, Math.round((w / dpr) * currentUiScale));
+					const cssH = Math.max(1, Math.round((h / dpr) * currentUiScale));
 					if (targetCanvas.style.width !== `${cssW}px`) targetCanvas.style.width = `${cssW}px`;
 					if (targetCanvas.style.height !== `${cssH}px`) targetCanvas.style.height = `${cssH}px`;
 					if (targetCanvas.width !== w || targetCanvas.height !== h) {
 						targetCanvas.width = w;
 						targetCanvas.height = h;
 					}
-					ctx.drawImage(frameImage, 0, 0, targetCanvas.width, targetCanvas.height);
-					frameImage.close();
+					try {
+						ctx.drawImage(frameImage, 0, 0, targetCanvas.width, targetCanvas.height);
+						if (!hasFirstFrame) hasFirstFrame = true;
+					} finally {
+						frameImage.close();
+					}
 				}
 			} catch (err) {
 				console.error('Hosted canvas decode error:', err);
@@ -278,6 +288,7 @@
 				}
 				const frameId = webglRenderer.renderDrawData(arrayBuffer);
 				sendJson({ type: 'frameAck', frameId: Number(frameId) });
+				if (!hasFirstFrame) hasFirstFrame = true;
 				return;
 			}
 			if (type === 0x03 && webglRenderer) {
@@ -371,7 +382,20 @@
 						.map((ext) => (ext.startsWith('.') ? ext : `.${ext}`));
 					targetPicker.accept = exts.join(',');
 					targetPicker.value = '';
+					let pickerHandled = false;
+					const onWindowFocus = () => {
+						setTimeout(() => {
+							if (!pickerHandled && (!targetPicker.files || targetPicker.files.length === 0)) {
+								pickerHandled = true;
+								sendJson({ type: 'openFileResponse', requestId: msg.requestId, status: 'CANCELLED' });
+							}
+						}, 300);
+					};
+					window.addEventListener('focus', onWindowFocus, { once: true });
 					targetPicker.onchange = async () => {
+						if (pickerHandled) return;
+						pickerHandled = true;
+						window.removeEventListener('focus', onWindowFocus);
 						const file = targetPicker.files?.[0];
 						if (!file) {
 							sendJson({ type: 'openFileResponse', requestId: msg.requestId, status: 'CANCELLED' });
@@ -390,11 +414,14 @@
 								dataBase64: btoa(binary)
 							});
 						} else {
-							await fetch(`${bp}api/upload/${msg.requestId}`, {
+							const uploadRes = await fetch(`${bp}api/upload/${msg.requestId}`, {
 								method: 'POST',
 								headers: { 'X-File-Name': encodeURIComponent(file.name) },
 								body: buf
 							});
+							if (!uploadRes.ok) {
+								sendJson({ type: 'openFileResponse', requestId: msg.requestId, status: 'CANCELLED' });
+							}
 						}
 					};
 					targetPicker.click();
@@ -475,7 +502,11 @@
 					if (event.data instanceof ArrayBuffer) {
 						handleBinaryFrame(event.data);
 					} else if (typeof event.data === 'string') {
-						handleTextMessage(JSON.parse(event.data));
+						try {
+							handleTextMessage(JSON.parse(event.data));
+						} catch (err) {
+							console.error('Hosted canvas invalid JSON message:', err);
+						}
 					}
 				};
 			} catch {
@@ -690,7 +721,11 @@
 		class="block outline-none"
 	></canvas>
 	<input bind:this={filePicker} type="file" class="hidden" />
-	{#if statusText}
+	{#if !hasFirstFrame && (!statusText || statusText === 'Connecting...' || statusText === 'Reconnecting...')}
+		<div class="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#1e1e1e]">
+			<InitializingIndicator label={statusText === 'Reconnecting...' ? 'Reconnecting' : 'Initializing'} />
+		</div>
+	{:else if statusText}
 		<div class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-md border border-zinc-700/80 bg-zinc-900/90 px-3 py-1 text-xs text-zinc-200 shadow-lg">
 			{statusText}
 		</div>

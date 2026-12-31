@@ -3,6 +3,7 @@
 	import type * as Monaco from 'monaco-editor';
 	import WorkspaceConfigEditor from './WorkspaceConfigEditor.svelte';
 	import HostedCanvasEditor from './HostedCanvasEditor.svelte';
+	import InitializingIndicator from './InitializingIndicator.svelte';
 	import { showToast } from '../toast.svelte';
 
 	interface EditorFileItem {
@@ -1001,6 +1002,10 @@
 		performSwitchToTab(path);
 	}
 
+	let openFileSeq = 0;
+	let openFileAbort: AbortController | null = null;
+	let diagSeq = 0;
+
 	async function openFile(path: string) {
 		if (activePath && activePath !== path && (await checkHostedDirty(activePath))) {
 			promptUnsavedHostedSwitch(activePath, () => openFile(path));
@@ -1014,16 +1019,25 @@
 			return;
 		}
 
+		const reqId = ++openFileSeq;
+		openFileAbort?.abort();
+		const controller = new AbortController();
+		openFileAbort = controller;
+
 		loadingFile = true;
 		try {
-			const res = await fetch(`/api/editor/file?path=${encodeURIComponent(path)}`);
+			const res = await fetch(`/api/editor/file?path=${encodeURIComponent(path)}`, {
+				signal: controller.signal
+			});
 			const data = await res.json().catch(() => ({}));
+			if (reqId !== openFileSeq) return;
 			if (!res.ok) {
 				showToast(data.error ?? 'Failed to open file', 'error');
 				return;
 			}
 
 			const monaco = await ensureMonaco();
+			if (reqId !== openFileSeq) return;
 			const content: string = data.content ?? '';
 			const uri = monaco.Uri.parse(`inmemory://workspace/${data.path}`);
 			const existingModel = monaco.editor.getModel(uri);
@@ -1046,8 +1060,14 @@
 				tabOrder = [...tabOrder, data.path];
 			}
 			performSwitchToTab(data.path);
+		} catch (err) {
+			if ((err as { name?: string })?.name !== 'AbortError') {
+				showToast('Failed to open file', 'error');
+			}
 		} finally {
-			loadingFile = false;
+			if (reqId === openFileSeq) {
+				loadingFile = false;
+			}
 		}
 	}
 
@@ -1068,7 +1088,7 @@
 		if (activePath === path) {
 			const fallback = nextOrder[nextOrder.length - 1] ?? null;
 			if (fallback) {
-				switchToTab(fallback);
+				performSwitchToTab(fallback);
 			} else {
 				activePath = null;
 				editorInstance?.setModel(null);
@@ -1376,6 +1396,7 @@
 			return;
 		}
 		checking = true;
+		const reqDiagId = ++diagSeq;
 		try {
 			const res = await fetch('/api/editor/diagnostics', {
 				method: 'POST',
@@ -1385,8 +1406,9 @@
 					content: tab.currentContent
 				})
 			});
-			if (!res.ok) return;
+			if (!res.ok || reqDiagId !== diagSeq || activePath !== tab.path) return;
 			const data = await res.json();
+			if (reqDiagId !== diagSeq || activePath !== tab.path) return;
 			const list = (data.diagnostics ?? []) as DiagnosticItem[];
 			diagnostics = list;
 
@@ -1775,8 +1797,8 @@
 					{@const showHostedLoading = loadingHostedEditor || hostedEditorPath !== activePath}
 					<div class="absolute inset-0 z-10 bg-[#1e1e1e]" class:hidden={!showHostedCanvas}>
 						{#if showHostedLoading}
-							<div class="w-full h-full flex items-center justify-center text-xs text-zinc-400">
-								Starting {activeFileHandler?.label ?? 'editor'}...
+							<div class="w-full h-full flex items-center justify-center">
+								<InitializingIndicator label="Initializing" />
 							</div>
 						{/if}
 						<div class="w-full h-full" class:hidden={showHostedLoading}>
@@ -1785,8 +1807,8 @@
 					</div>
 				{:else if !isWorkspaceConfigActive && activeFileHandler && activeInteractiveMode === 'ui' && activePath}
 					<div class="absolute inset-0 z-10 bg-[#1e1e1e]">
-						<div class="w-full h-full flex items-center justify-center text-xs text-zinc-400">
-							Starting {activeFileHandler.label}...
+						<div class="w-full h-full flex items-center justify-center">
+							<InitializingIndicator label="Initializing" />
 						</div>
 					</div>
 				{/if}

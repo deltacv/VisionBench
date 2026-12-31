@@ -84,28 +84,36 @@ class NetworkTablesBridge(
         }
 
         pipelineManager.onFrameExport.attachPayload { exports ->
+            if (closed) return@attachPayload
             for ((key, value) in exports) {
                 publishExport(key, value)
             }
         }
 
         pipelineManager.onUpdate {
-            fpsPub.set(stats.avgFps.toDouble())
-            pipelineMsPub.set(stats.avgPipelineTime.toDouble())
-            overheadMsPub.set(stats.avgOverheadTime.toDouble())
-            activePipelinePub.set(pipelineManager.currentPipelineName)
-            activeSourcePub.set(inputSourceManager.currentInputSource?.name ?: "")
-            pausedPub.set(pipelineManager.paused)
+            if (closed) return@onUpdate
+            val now = System.currentTimeMillis()
+            if (now - lastMetricsPublishMs >= 100) {
+                lastMetricsPublishMs = now
+                fpsPub.set(stats.avgFps.toDouble())
+                pipelineMsPub.set(stats.avgPipelineTime.toDouble())
+                overheadMsPub.set(stats.avgOverheadTime.toDouble())
+                activePipelinePub.set(pipelineManager.currentPipelineName)
+                activeSourcePub.set(inputSourceManager.currentInputSource?.name ?: "")
+                pausedPub.set(pipelineManager.paused)
+            }
 
             val requested = requestedPipelineSub.get()
             if (requested.isNotBlank() && requested != lastRequestedPipeline) {
                 lastRequestedPipeline = requested
-                val idx = pipelineManager.pipelines.indexOfFirst {
-                    it.clazz.simpleName == requested || it.clazz.name == requested
-                }
-                if (idx >= 0 && idx != pipelineManager.currentPipelineIndex) {
-                    onMainLoop.once {
-                        pipelineManager.changePipeline(idx)
+                if (pipelineManager.activeControlInfo == null) {
+                    val idx = pipelineManager.pipelines.indexOfFirst {
+                        it.clazz.simpleName == requested || it.clazz.name == requested
+                    }
+                    if (idx >= 0 && idx != pipelineManager.currentPipelineIndex) {
+                        onMainLoop.once {
+                            pipelineManager.changePipeline(idx)
+                        }
                     }
                 }
             }
@@ -147,7 +155,14 @@ class NetworkTablesBridge(
         }
     }
 
+    @Volatile
+    private var closed = false
+
+    @Volatile
+    private var lastMetricsPublishMs = 0L
+
     override fun close() {
+        closed = true
         exportPublishers.values.forEach { it.publisher.close() }
         exportPublishers.clear()
         fpsPub.close()

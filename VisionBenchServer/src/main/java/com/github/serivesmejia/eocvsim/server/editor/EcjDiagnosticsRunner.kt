@@ -70,42 +70,49 @@ object EcjDiagnosticsRunner {
             )
         }
 
+        val diagOutDir = java.nio.file.Files.createTempDirectory("editor_diag_classes_").toFile()
         val stdManager = javac.getStandardFileManager(listener, Locale.getDefault(), StandardCharsets.UTF_8)
         val fileManager = PipelineStandardFileManager(stdManager)
-        fileManager.sourcePath = Collections.singleton(workspaceDir)
-        stdManager.setLocation(StandardLocation.CLASS_OUTPUT, Collections.singletonList(diagClassesDir))
+        try {
+            fileManager.sourcePath = Collections.singleton(workspaceDir)
+            stdManager.setLocation(StandardLocation.CLASS_OUTPUT, Collections.singletonList(diagOutDir))
 
-        val compilationUnits = ArrayList<JavaFileObject>()
-        var overrideInjected = false
+            val compilationUnits = ArrayList<JavaFileObject>()
+            var overrideInjected = false
 
-        for (f in javaFiles) {
-            val rel = SysUtil.getRelativePath(workspaceDir, f).path.replace('\\', '/')
-            if (normalizedOverride != null && overrideContent != null && rel == normalizedOverride) {
-                compilationUnits.add(InMemoryJavaSource(f.toURI(), overrideContent))
-                overrideInjected = true
-            } else {
-                fileManager.getJavaFileObjects(f).forEach { compilationUnits.add(it) }
+            for (f in javaFiles) {
+                val rel = SysUtil.getRelativePath(workspaceDir, f).path.replace('\\', '/')
+                if (normalizedOverride != null && overrideContent != null && rel == normalizedOverride) {
+                    compilationUnits.add(InMemoryJavaSource(f.toURI(), overrideContent))
+                    overrideInjected = true
+                } else {
+                    fileManager.getJavaFileObjects(f).forEach { compilationUnits.add(it) }
+                }
             }
+
+            if (!overrideInjected && normalizedOverride != null && overrideContent != null && normalizedOverride.endsWith(".java")) {
+                val virtualFile = File(workspaceDir, normalizedOverride)
+                compilationUnits.add(InMemoryJavaSource(virtualFile.toURI(), overrideContent))
+            }
+
+            if (compilationUnits.isEmpty()) {
+                return EditorDiagnosticsResult(ok = true, diagnostics = emptyList())
+            }
+
+            val args = listOf("-source", "1.8", "-target", "1.8", "-encoding", "UTF-8", "-proc:none")
+            val sinkWriter = PrintWriter(Writer.nullWriter())
+            val ok = runCatching {
+                javac.getTask(sinkWriter, fileManager, listener, args, null, compilationUnits).call()
+            }.onFailure {
+                logger.warn("Diagnostic compile failed", it)
+            }.getOrDefault(false)
+
+            return EditorDiagnosticsResult(ok = ok, diagnostics = diagnostics)
+        } finally {
+            runCatching { fileManager.close() }
+            runCatching { stdManager.close() }
+            runCatching { diagOutDir.deleteRecursively() }
         }
-
-        if (!overrideInjected && normalizedOverride != null && overrideContent != null && normalizedOverride.endsWith(".java")) {
-            val virtualFile = File(workspaceDir, normalizedOverride)
-            compilationUnits.add(InMemoryJavaSource(virtualFile.toURI(), overrideContent))
-        }
-
-        if (compilationUnits.isEmpty()) {
-            return EditorDiagnosticsResult(ok = true, diagnostics = emptyList())
-        }
-
-        val args = listOf("-source", "1.8", "-target", "1.8", "-encoding", "UTF-8", "-proc:none")
-        val sinkWriter = PrintWriter(Writer.nullWriter())
-        val ok = runCatching {
-            javac.getTask(sinkWriter, fileManager, listener, args, null, compilationUnits).call()
-        }.onFailure {
-            logger.warn("Diagnostic compile failed", it)
-        }.getOrDefault(false)
-
-        return EditorDiagnosticsResult(ok = ok, diagnostics = diagnostics)
     }
 
     private fun collectJavaFiles(dir: File): List<File> {

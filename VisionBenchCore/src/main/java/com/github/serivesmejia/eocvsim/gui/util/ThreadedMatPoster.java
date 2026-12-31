@@ -74,6 +74,10 @@ public class ThreadedMatPoster implements MatPoster {
             }
 
             MatRecycler.RecyclableMat recycledMat = matRecycler.takeMatOrNull();
+            if (recycledMat == null) {
+                logger.warn("No available recyclable mat, skipped frame.");
+                return;
+            }
             m.copyTo(recycledMat);
 
             postQueue.offer(recycledMat);

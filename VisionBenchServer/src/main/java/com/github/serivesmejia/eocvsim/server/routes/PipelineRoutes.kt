@@ -16,6 +16,9 @@ import org.deltacv.eocvsim.plugin.api.WorkspaceActionResult
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 class PipelineRoutes(
     private val mapper: ObjectMapper,
@@ -64,41 +67,50 @@ class PipelineRoutes(
         }
 
         javalin.post("/api/pipelines/select") { ctx ->
-            val ctrl = pipelineManager.activeControlInfo
-            if (ctrl != null) {
-                ctx.status(409).json(
-                    mapOf(
-                        "error" to "Pipeline is controlled by ${ctrl.ownerLabel} (${ctrl.reason})",
-                        "control" to ctrl
-                    )
-                )
-                return@post
-            }
-
             val body = mapper.readTree(ctx.body())
-            val index = if (body.has("index")) {
-                body.get("index").asInt()
-            } else if (body.has("name")) {
-                val name = body.get("name").asText()
-                val source = body.get("source")?.asText()?.let {
-                    runCatching { PipelineSource.valueOf(it.uppercase()) }.getOrNull()
-                }
-                pipelineManager.pipelines.indexOfFirst {
-                    (it.clazz.simpleName == name || it.clazz.name == name) && (source == null || it.source == source)
-                }
-            } else {
-                -1
+            val requestedIndex = if (body.has("index")) body.get("index").asInt() else null
+            val requestedName = if (body.has("name")) body.get("name").asText() else null
+            val requestedSource = body.get("source")?.asText()?.let {
+                runCatching { PipelineSource.valueOf(it.uppercase()) }.getOrNull()
             }
 
-            if (index !in pipelineManager.pipelines.indices) {
-                ctx.status(404).json(mapOf("error" to "Pipeline not found"))
-                return@post
-            }
-
+            val resultFuture = CompletableFuture<Pair<Int, Map<String, Any?>>>()
             onMainLoop.once {
+                val ctrl = pipelineManager.activeControlInfo
+                if (ctrl != null) {
+                    resultFuture.complete(
+                        409 to mapOf(
+                            "error" to "Pipeline is controlled by ${ctrl.ownerLabel} (${ctrl.reason})",
+                            "control" to ctrl
+                        )
+                    )
+                    return@once
+                }
+
+                val index = requestedIndex ?: if (requestedName != null) {
+                    pipelineManager.pipelines.indexOfFirst {
+                        (it.clazz.simpleName == requestedName || it.clazz.name == requestedName) &&
+                            (requestedSource == null || it.source == requestedSource)
+                    }
+                } else {
+                    -1
+                }
+
+                if (index !in pipelineManager.pipelines.indices) {
+                    resultFuture.complete(404 to mapOf("error" to "Pipeline not found"))
+                    return@once
+                }
+
                 pipelineManager.changePipeline(index)
+                resultFuture.complete(200 to mapOf("ok" to true, "selectedIndex" to index))
             }
-            ctx.json(mapOf("ok" to true, "selectedIndex" to index))
+
+            try {
+                val (status, payload) = resultFuture.get(5, TimeUnit.SECONDS)
+                ctx.status(status).json(payload)
+            } catch (_: TimeoutException) {
+                ctx.status(504).json(mapOf("error" to "Timed out waiting for main loop"))
+            }
         }
 
         javalin.post("/api/pipelines/pause") { ctx ->
@@ -112,6 +124,16 @@ class PipelineRoutes(
         }
 
         javalin.post("/api/pipelines/control/release") { ctx ->
+            val ctrl = pipelineManager.activeControlInfo
+            if (ctrl != null && !ctrl.canRelease) {
+                ctx.status(403).json(
+                    mapOf(
+                        "error" to "Pipeline control lease held by ${ctrl.ownerLabel} cannot be released externally",
+                        "control" to ctrl
+                    )
+                )
+                return@post
+            }
             val released = pipelineManager.releaseControl(invokeCallback = true)
             ctx.json(mapOf("ok" to true, "released" to released))
         }

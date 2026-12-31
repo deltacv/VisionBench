@@ -106,6 +106,11 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
     }
 
     override fun removePipelineAt(pipelineIndex: Int) = apiImpl {
+        val target = internalPipelineManager.pipelines.getOrNull(pipelineIndex)
+            ?: throw IndexOutOfBoundsException("Pipeline index $pipelineIndex out of bounds")
+        require(pipelineIndex != 0 && ownedPipelines.contains(target.clazz to target.source)) {
+            "Plugin '$pluginNamespace' cannot remove pipeline not owned by it at index $pipelineIndex"
+        }
         val removed = internalPipelineManager.pipelines.removeAt(pipelineIndex)
         ownedPipelines.remove(removed.clazz to removed.source)
         Unit
@@ -217,6 +222,10 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
     }
 
     override fun releasePipelineControl(): Boolean = apiImpl {
+        val ctrl = internalPipelineManager.activeControlInfo ?: return@apiImpl false
+        if (ctrl.ownerNamespace != pluginNamespace) {
+            return@apiImpl false
+        }
         internalPipelineManager.releaseControl(invokeCallback = true)
     }
 
@@ -269,7 +278,7 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
 
 private fun PipelineSource.mapToInternal() = when(this) {
     PipelineSource.CLASSPATH -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.CLASSPATH
-    PipelineSource.RUNTIME -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.PLUGIN
+    PipelineSource.RUNTIME -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.COMPILED_ON_RUNTIME
     PipelineSource.PLUGIN -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.PLUGIN
     PipelineSource.ANONYMOUS -> com.github.serivesmejia.eocvsim.pipeline.PipelineSource.ANONYMOUS
 }

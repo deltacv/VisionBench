@@ -376,7 +376,14 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
     }
 
     private fun updateFrameTitle(title: String, titleMsg: String) {
-        frame.title = "$title - $titleMsg"
+        val fullTitle = "$title - $titleMsg"
+        if (SwingUtilities.isEventDispatchThread()) {
+            frame.title = fullTitle
+        } else {
+            SwingUtilities.invokeLater {
+                frame.title = fullTitle
+            }
+        }
     }
 
     fun setTitleMessage(titleMsg: String) {
@@ -451,81 +458,18 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         pipelineManager.compiledPipelineManager.onBuildStart {
             onMainUpdate.once {
                 syncJavaCompileButtonsEnabled()
-
-        notificationManager.onNotification.attachPayload { event ->
-            val icon = org.deltacv.eocvsim.plugin.api.ApiIcon.fromId(event.iconId)
-            if (event.kind == NotificationEvent.Kind.TOAST) {
-                toastOverlay.showToast(event.message, event.level, icon)
-            } else {
-                SwingUtilities.invokeLater {
-                    val msgType = when (event.level) {
-                        org.deltacv.eocvsim.plugin.api.NotificationLevel.ERROR -> JOptionPane.ERROR_MESSAGE
-                        org.deltacv.eocvsim.plugin.api.NotificationLevel.WARNING -> JOptionPane.WARNING_MESSAGE
-                        else -> JOptionPane.INFORMATION_MESSAGE
-                    }
-                    JOptionPane.showMessageDialog(
-                        frame,
-                        event.message,
-                        event.title ?: "Notification",
-                        msgType
-                    )
-                }
-            }
-        }
             }
         }
 
         pipelineManager.compiledPipelineManager.onBuildEnd {
             onMainUpdate.once {
                 syncJavaCompileButtonsEnabled()
-
-        notificationManager.onNotification.attachPayload { event ->
-            val icon = org.deltacv.eocvsim.plugin.api.ApiIcon.fromId(event.iconId)
-            if (event.kind == NotificationEvent.Kind.TOAST) {
-                toastOverlay.showToast(event.message, event.level, icon)
-            } else {
-                SwingUtilities.invokeLater {
-                    val msgType = when (event.level) {
-                        org.deltacv.eocvsim.plugin.api.NotificationLevel.ERROR -> JOptionPane.ERROR_MESSAGE
-                        org.deltacv.eocvsim.plugin.api.NotificationLevel.WARNING -> JOptionPane.WARNING_MESSAGE
-                        else -> JOptionPane.INFORMATION_MESSAGE
-                    }
-                    JOptionPane.showMessageDialog(
-                        frame,
-                        event.message,
-                        event.title ?: "Notification",
-                        msgType
-                    )
-                }
-            }
-        }
             }
         }
 
         workspaceManager.onWorkspaceChange {
             onMainUpdate.once {
                 syncJavaCompileButtonsEnabled()
-
-        notificationManager.onNotification.attachPayload { event ->
-            val icon = org.deltacv.eocvsim.plugin.api.ApiIcon.fromId(event.iconId)
-            if (event.kind == NotificationEvent.Kind.TOAST) {
-                toastOverlay.showToast(event.message, event.level, icon)
-            } else {
-                SwingUtilities.invokeLater {
-                    val msgType = when (event.level) {
-                        org.deltacv.eocvsim.plugin.api.NotificationLevel.ERROR -> JOptionPane.ERROR_MESSAGE
-                        org.deltacv.eocvsim.plugin.api.NotificationLevel.WARNING -> JOptionPane.WARNING_MESSAGE
-                        else -> JOptionPane.INFORMATION_MESSAGE
-                    }
-                    JOptionPane.showMessageDialog(
-                        frame,
-                        event.message,
-                        event.title ?: "Notification",
-                        msgType
-                    )
-                }
-            }
-        }
                 projectHeaderBar.refresh()
                 promptPendingRecoveriesIfAny()
             }
@@ -535,10 +479,10 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
 
         notificationManager.onNotification.attachPayload { event ->
             val icon = org.deltacv.eocvsim.plugin.api.ApiIcon.fromId(event.iconId)
-            if (event.kind == NotificationEvent.Kind.TOAST) {
-                toastOverlay.showToast(event.message, event.level, icon)
-            } else {
-                SwingUtilities.invokeLater {
+            SwingUtilities.invokeLater {
+                if (event.kind == NotificationEvent.Kind.TOAST) {
+                    toastOverlay.showToast(event.message, event.level, icon)
+                } else {
                     val msgType = when (event.level) {
                         org.deltacv.eocvsim.plugin.api.NotificationLevel.ERROR -> JOptionPane.ERROR_MESSAGE
                         org.deltacv.eocvsim.plugin.api.NotificationLevel.WARNING -> JOptionPane.WARNING_MESSAGE

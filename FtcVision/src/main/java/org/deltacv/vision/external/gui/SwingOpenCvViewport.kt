@@ -406,7 +406,9 @@ class SwingOpenCvViewport(
         visionPreviewFrameQueue.clear()
 
         synchronized(canvasLock) {
-            lastFrame.release()
+            if (::lastFrame.isInitialized) {
+                lastFrame.release()
+            }
         }
     }
 
@@ -418,7 +420,9 @@ class SwingOpenCvViewport(
 
     fun pollLastFrame(dst: Mat) {
         synchronized(canvasLock) {
-            lastFrame.copyTo(dst)
+            if (::lastFrame.isInitialized && !lastFrame.empty()) {
+                lastFrame.copyTo(dst)
+            }
         }
     }
 

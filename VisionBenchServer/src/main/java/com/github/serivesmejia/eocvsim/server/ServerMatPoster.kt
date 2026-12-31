@@ -61,16 +61,20 @@ class ServerMatPoster(
             }
 
             if (gotFrame && !workMat.empty()) {
-                when (workMat.channels()) {
-                    4 -> {
-                        Imgproc.cvtColor(workMat, bgrMat, Imgproc.COLOR_RGBA2BGR)
-                        cvSource.putFrame(bgrMat)
+                try {
+                    when (workMat.channels()) {
+                        4 -> {
+                            Imgproc.cvtColor(workMat, bgrMat, Imgproc.COLOR_RGBA2BGR)
+                            cvSource.putFrame(bgrMat)
+                        }
+                        3 -> cvSource.putFrame(workMat)
+                        else -> {
+                            Imgproc.cvtColor(workMat, bgrMat, Imgproc.COLOR_GRAY2BGR)
+                            cvSource.putFrame(bgrMat)
+                        }
                     }
-                    3 -> cvSource.putFrame(workMat)
-                    else -> {
-                        Imgproc.cvtColor(workMat, bgrMat, Imgproc.COLOR_GRAY2BGR)
-                        cvSource.putFrame(bgrMat)
-                    }
+                } catch (t: Throwable) {
+                    logger.warn("Failed to encode/push MJPEG frame", t)
                 }
             }
         }
@@ -98,6 +102,7 @@ class ServerMatPoster(
             lock.notifyAll()
         }
         encoderThread.interrupt()
+        runCatching { encoderThread.join(2000) }
         runCatching { mjpegServer.close() }
         runCatching { cvSource.close() }
         synchronized(lock) {

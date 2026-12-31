@@ -73,7 +73,6 @@ class ProjectHeaderBar : JPanel(BorderLayout(6, 0)), KoinComponent {
     private val visualizer: Visualizer by inject()
     private val onMainUpdate: EventHandler by inject(named("onMainLoop"))
 
-    private val launchScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var cachedActionFs: SandboxFileSystem? = null
     private var cachedActionFsRoot: Path? = null
 
@@ -251,7 +250,7 @@ internal fun executeWorkspaceActionWithSwingUi(
         parent = parent,
         title = action.title,
         description = action.description,
-        icon = action.icon,
+        icon = SwingApiIcons.resolve(action.apiIcon) ?: action.icon,
         submitLabel = action.submitLabel,
         confirmMessage = action.confirmMessage,
         destructive = action.destructive,
@@ -275,7 +274,7 @@ internal fun executePipelineActionWithSwingUi(
         parent = parent,
         title = action.label,
         description = action.tooltip ?: "",
-        icon = action.icon,
+        icon = SwingApiIcons.resolve(action.apiIcon) ?: action.icon,
         submitLabel = action.submitLabel,
         confirmMessage = action.confirmMessage,
         destructive = action.destructive,

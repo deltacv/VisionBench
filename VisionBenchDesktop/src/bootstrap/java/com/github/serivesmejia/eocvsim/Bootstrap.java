@@ -302,7 +302,9 @@ public class Bootstrap {
         dialog.setVisible(true);
 
         synchronized (lock) {
-            try { lock.wait(); } catch (InterruptedException ignored) {}
+            while (dialog.isVisible()) {
+                try { lock.wait(100); } catch (InterruptedException ignored) { break; }
+            }
         }
 
         return result[0];
@@ -327,12 +329,22 @@ public class Bootstrap {
 
         if (os.contains("win")) javaBin += ".exe";
 
-        File jar = new File(
-                Bootstrap.class.getProtectionDomain()
-                        .getCodeSource()
-                        .getLocation()
-                        .getPath()
-        );
+        File jar;
+        try {
+            jar = new File(
+                    Bootstrap.class.getProtectionDomain()
+                            .getCodeSource()
+                            .getLocation()
+                            .toURI()
+            );
+        } catch (Exception e) {
+            jar = new File(
+                    Bootstrap.class.getProtectionDomain()
+                            .getCodeSource()
+                            .getLocation()
+                            .getPath()
+            );
+        }
 
         log("Relaunching:");
         log("  Java: " + javaBin);
@@ -387,7 +399,11 @@ public class Bootstrap {
     }
 
     private static File scan(File root) {
-        if (root == null || !root.exists()) return null;
+        return scan(root, 0);
+    }
+
+    private static File scan(File root, int depth) {
+        if (root == null || !root.exists() || depth > 4) return null;
 
         File[] files = root.listFiles();
         if (files == null) return null;
@@ -400,7 +416,7 @@ public class Bootstrap {
             }
 
             if (f.isDirectory()) {
-                File nested = scan(f);
+                File nested = scan(f, depth + 1);
                 if (nested != null) {
                     return nested;
                 }

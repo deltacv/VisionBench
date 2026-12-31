@@ -73,7 +73,9 @@ class PluginProxyRoutes : ServerRoutes {
     override fun register(javalin: Javalin) {
         javalin.get("/plugin/{plugin}/{id}") { ctx ->
             if (!ctx.path().endsWith("/")) {
-                ctx.redirect("/plugin/${ctx.pathParam("plugin")}/${ctx.pathParam("id")}/")
+                val encPlugin = java.net.URLEncoder.encode(ctx.pathParam("plugin"), java.nio.charset.StandardCharsets.UTF_8)
+                val encId = java.net.URLEncoder.encode(ctx.pathParam("id"), java.nio.charset.StandardCharsets.UTF_8)
+                ctx.redirect("/plugin/$encPlugin/$encId/")
             } else {
                 handleHttpCallback(ctx, explicitSubpath = "")
             }
@@ -91,7 +93,11 @@ class PluginProxyRoutes : ServerRoutes {
                 val session = JavalinPluginWsSession(ctx)
                 activeWsSessions[ctx.sessionId()] = ActiveWsSession(key, ctx, session)
                 runCatching { handler.onConnect(session) }
-                    .onFailure { logger.warn("Plugin WS onConnect failed for $key", it) }
+                    .onFailure {
+                        activeWsSessions.remove(ctx.sessionId())
+                        logger.warn("Plugin WS onConnect failed for $key", it)
+                        runCatching { ctx.closeSession(1011, "Plugin WS onConnect failed") }
+                    }
             }
 
             ws.onMessage { ctx ->
@@ -121,7 +127,7 @@ class PluginProxyRoutes : ServerRoutes {
 
             ws.onError { ctx ->
                 val key = "${ctx.pathParam("plugin")}/${ctx.pathParam("id")}"
-                val active = activeWsSessions.remove(ctx.sessionId()) ?: return@onError
+                val active = activeWsSessions[ctx.sessionId()] ?: return@onError
                 val handler = proxies[key]?.target?.wsHandler ?: return@onError
                 runCatching { handler.onError(active.session, ctx.error()) }
                     .onFailure { logger.warn("Plugin WS onError failed for $key", it) }

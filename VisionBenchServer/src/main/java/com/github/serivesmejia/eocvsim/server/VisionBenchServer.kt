@@ -39,6 +39,7 @@ import org.koin.core.component.inject
 import org.koin.core.qualifier.named
 import org.openftc.easyopencv.OpenCvViewport
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -111,12 +112,13 @@ class VisionBenchServer(
         val javalin = Javalin.create { config ->
             config.showJavalinBanner = false
             config.jsonMapper(JavalinJackson(mapper, false))
-            config.bundledPlugins.enableCors { cors ->
-                cors.addRule { it.anyHost() }
-            }
             if (javaClass.getResource("/web") != null) {
                 config.staticFiles.add("/web")
             }
+        }
+
+        javalin.exception(com.fasterxml.jackson.core.JsonProcessingException::class.java) { e, ctx ->
+            ctx.status(400).json(mapOf("error" to "Invalid JSON body: ${e.originalMessage}"))
         }
 
         routeGroups.forEach { it.register(javalin) }
@@ -177,24 +179,32 @@ class VisionBenchServer(
         javalin.ws("/ws") { ws ->
             ws.onConnect { ctx ->
                 wsClients.add(ctx)
-                ctx.send(
-                    mapper.writeValueAsString(
-                        mapOf(
-                            "type" to "snapshot",
-                            "status" to buildStatusSnapshot(),
-                            "tunables" to tunerRoutes.buildTunablesPayload(),
-                            "workspace" to workspaceRoutes.buildWorkspacePayload(),
-                            "superAccessPending" to pluginManager.hasPendingSuperAccessRequest
+                runCatching {
+                    ctx.send(
+                        mapper.writeValueAsString(
+                            mapOf(
+                                "type" to "snapshot",
+                                "status" to buildStatusSnapshot(),
+                                "tunables" to tunerRoutes.buildTunablesPayload(),
+                                "workspace" to workspaceRoutes.buildWorkspacePayload(),
+                                "superAccessPending" to pluginManager.hasPendingSuperAccessRequest
+                            )
                         )
                     )
-                )
+                }.onFailure {
+                    wsClients.remove(ctx)
+                }
             }
             ws.onClose { ctx ->
+                wsClients.remove(ctx)
+            }
+            ws.onError { ctx ->
                 wsClients.remove(ctx)
             }
         }
     }
 
+    @Volatile
     private var lastStatsBroadcastMs = 0L
 
     private fun subscribeEngineEvents() {
@@ -271,7 +281,9 @@ class VisionBenchServer(
         if (wsClients.isEmpty()) return
         val json = mapper.writeValueAsString(mapOf("type" to type, "data" to payload))
         for (client in wsClients) {
-            runCatching { client.send(json) }
+            runCatching { client.send(json) }.onFailure {
+                wsClients.remove(client)
+            }
         }
     }
 
@@ -303,15 +315,31 @@ class VisionBenchServer(
         )
     }
 
+    private fun isLocalInterfaceAddress(addr: InetAddress): Boolean {
+        if (addr.isLoopbackAddress) return true
+        return runCatching {
+            NetworkInterface.getNetworkInterfaces()?.asSequence()
+                ?.flatMap { it.inetAddresses.asSequence() }
+                ?.any { it == addr } ?: false
+        }.getOrDefault(false)
+    }
+
     private fun isSuperAccessClientAllowed(ctx: io.javalin.http.Context): Boolean {
         if (remoteOnlySuperAccess) {
-            val isLoopback = runCatching { InetAddress.getByName(ctx.ip()).isLoopbackAddress }.getOrDefault(false)
-            if (isLoopback) return false
+            val isLocal = runCatching { isLocalInterfaceAddress(InetAddress.getByName(ctx.ip())) }.getOrDefault(true)
+            if (isLocal) return false
+        }
+        val secFetchSite = ctx.header("Sec-Fetch-Site")?.trim()
+        if (secFetchSite.equals("cross-site", ignoreCase = true)) {
+            return false
         }
         val origin = ctx.header("Origin")?.trim()
         if (!origin.isNullOrEmpty()) {
-            val originHost = runCatching { URI.create(origin).host }.getOrNull()
-            val reqHost = ctx.host()?.substringBefore(':')?.trim()
+            val originHost = runCatching { URI.create(origin).host?.removeSurrounding("[", "]") }.getOrNull()
+            val rawHost = ctx.host()?.trim()
+            val reqHost = rawHost?.let {
+                runCatching { URI.create("http://$it").host?.removeSurrounding("[", "]") }.getOrNull()
+            }
             if (originHost == null || reqHost == null || !originHost.equals(reqHost, ignoreCase = true)) {
                 return false
             }

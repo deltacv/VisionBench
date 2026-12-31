@@ -32,6 +32,7 @@ import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.ZipFile
 import kotlin.concurrent.withLock
@@ -42,16 +43,14 @@ object SuperAccessDaemon {
 
     val mapper = JacksonJsonSupport.ipcMapper
 
-    @get:Synchronized
-    @set:Synchronized
-    private var uniqueId = 0
+    private val uniqueId = AtomicInteger(0)
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS, include = JsonTypeInfo.As.PROPERTY, property = "@class")
     sealed class SuperAccessMessage {
         data class Request(var pluginPath: String, var signature: MutablePluginSignature, var reason: String) : SuperAccessMessage()
         data class Check(var pluginPath: String) : SuperAccessMessage()
 
-        var id = uniqueId++
+        var id = uniqueId.getAndIncrement()
     }
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS, include = JsonTypeInfo.As.PROPERTY, property = "@class")
@@ -210,7 +209,7 @@ object SuperAccessDaemon {
         private fun addCors(exchange: HttpExchange) {
             exchange.responseHeaders.set("Access-Control-Allow-Origin", "*")
             exchange.responseHeaders.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            exchange.responseHeaders.set("Access-Control-Allow-Headers", "Content-Type")
+            exchange.responseHeaders.set("Access-Control-Allow-Headers", "Content-Type, Authorization")
         }
 
         private fun sendJson(exchange: HttpExchange, status: Int, json: String) {

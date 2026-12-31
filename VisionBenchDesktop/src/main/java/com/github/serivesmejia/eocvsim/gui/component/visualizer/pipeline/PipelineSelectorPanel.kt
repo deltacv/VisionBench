@@ -247,7 +247,7 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                             beforeSelectedPipeline = pipeline
                         } else {
                             if (pipelineManager.pauseReason !== PipelineManager.PauseReason.IMAGE_ONE_ANALYSIS) {
-                                pipelineSelector.setSelectedIndex(beforeSelectedPipeline)
+                                this@PipelineSelectorPanel.selectedIndex = beforeSelectedPipeline
                             } else {
                                 pipelineManager.requestSetPaused(false)
                                 pipelineManager.requestChangePipeline(pipeline)

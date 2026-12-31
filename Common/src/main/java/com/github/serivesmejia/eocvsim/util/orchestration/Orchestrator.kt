@@ -203,7 +203,7 @@ class Orchestrator(
             return
         }
 
-        runBlocking(scope.coroutineContext) {
+        runBlocking {
             val logLifecycle = beginLifecycleLog(phase)
 
             if (logLifecycle) {

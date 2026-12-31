@@ -15,7 +15,10 @@ import org.java_websocket.server.WebSocketServer
 import java.io.File
 import java.lang.Exception
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.Condition
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -65,6 +68,8 @@ class SuperAccessDaemonClient(
     var onRequestActivity: (() -> Unit)? = null
 
     private var isInitialized = false
+    @Volatile
+    private var startupFailed = false
 
     fun initIfNeeded() {
         if (isInitialized) return
@@ -73,14 +78,25 @@ class SuperAccessDaemonClient(
             initMutex.lock()
             try {
                 if (isInitialized) return@runBlocking
+                startupFailed = false
 
-                server = WsServer(startLock, startCondition, autoacceptOnTrusted, prompter, daemonHttpToken) { port ->
-                    daemonHttpPort = port
-                }
+                server = WsServer(
+                    startLock,
+                    startCondition,
+                    autoacceptOnTrusted,
+                    prompter,
+                    daemonHttpToken,
+                    onStartupFailed = { startupFailed = true },
+                    onHttpServerReady = { port -> daemonHttpPort = port }
+                )
                 server!!.start()
 
-                startLock.withLock {
-                    startCondition.await()
+                val ready = startLock.withLock {
+                    startCondition.await(15, TimeUnit.SECONDS)
+                }
+
+                if (!ready || startupFailed) {
+                    throw IllegalStateException("SuperAccessDaemonClient failed to initialize within timeout")
                 }
 
                 logger.info("SuperAccessDaemonClient initialized")
@@ -89,6 +105,13 @@ class SuperAccessDaemonClient(
                 initMutex.unlock()
             }
         }
+    }
+
+    fun close() {
+        runCatching { server?.shutdown() }
+        server = null
+        isInitialized = false
+        daemonHttpPort = null
     }
 
     fun sendRequest(request: SuperAccessDaemon.SuperAccessMessage.Request, onResponse: (Boolean) -> Unit) {
@@ -100,9 +123,6 @@ class SuperAccessDaemonClient(
         }
 
         activeRequestCount.incrementAndGet()
-        server!!.broadcast(JacksonJsonSupport.ipcMapper.writeValueAsString(request))
-        onRequestActivity?.invoke()
-
         server!!.addResponseReceiver(request.id) { response ->
             activeRequestCount.decrementAndGet()
             val result = when (response) {
@@ -124,6 +144,8 @@ class SuperAccessDaemonClient(
                 accessCache[request.pluginPath] = newCache
             }
         }
+        server!!.broadcast(JacksonJsonSupport.ipcMapper.writeValueAsString(request))
+        onRequestActivity?.invoke()
     }
 
     fun checkAccess(file: File): Boolean {
@@ -143,7 +165,6 @@ class SuperAccessDaemonClient(
         val condition = lock.newCondition()
 
         val check = SuperAccessDaemon.SuperAccessMessage.Check(file.absolutePath)
-        server!!.broadcast(JacksonJsonSupport.ipcMapper.writeValueAsString(check))
 
         var hasAccess = false
 
@@ -163,8 +184,13 @@ class SuperAccessDaemonClient(
             }
         }
 
-        lock.withLock {
-            condition.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        server!!.broadcast(JacksonJsonSupport.ipcMapper.writeValueAsString(check))
+
+        val signaled = lock.withLock {
+            condition.await(5, TimeUnit.SECONDS)
+        }
+        if (!signaled) {
+            server!!.removeResponseReceiver(check.id)
         }
 
         synchronized(cacheLock) {
@@ -181,6 +207,7 @@ class SuperAccessDaemonClient(
         val autoacceptOnTrusted: Boolean,
         val prompter: SuperAccessPrompter,
         val daemonHttpToken: String?,
+        val onStartupFailed: () -> Unit,
         val onHttpServerReady: (Int) -> Unit
     ) : WebSocketServer(InetSocketAddress("127.0.0.1", 0)) {
         // create an executor with 1 thread
@@ -189,17 +216,24 @@ class SuperAccessDaemonClient(
         val logger by loggerForThis()
 
         private val responseReceiverLock = Any()
-        private val responseReceiver = mutableMapOf<ResponseCondition, ResponseReceiver>()
+        private val responseReceivers = ConcurrentHashMap<Int, ResponseReceiver>()
 
-        private val pendingRequests = mutableMapOf<Int, ResponseReceiver>()
+        private val pendingRequests = ConcurrentHashMap<Int, ResponseReceiver>()
         private var processRestarts = 0
+        @Volatile
+        private var shuttingDown = false
 
         // Notify all pending requests if the process dies
         private fun notifyPendingRequestsOfFailure() {
-            pendingRequests.forEach { key, value ->
-                value(SuperAccessDaemon.SuperAccessResponse.Failure(key))
+            val snapshot = pendingRequests.entries.toList()
+            for ((key, value) in snapshot) {
+                if (pendingRequests.remove(key, value)) {
+                    synchronized(responseReceiverLock) {
+                        responseReceivers.remove(key, value)
+                    }
+                    value(SuperAccessDaemon.SuperAccessResponse.Failure(key))
+                }
             }
-            pendingRequests.clear()
         }
 
         override fun onOpen(conn: WebSocket, p1: ClientHandshake?) {
@@ -207,6 +241,7 @@ class SuperAccessDaemonClient(
             if(hostString != "127.0.0.1" && hostString != "localhost" && hostString != "0.0.0.0") {
                 logger.warn("Connection from ${conn.remoteSocketAddress} refused, only localhost connections are allowed")
                 conn.close(1013, "Ipc does not allow connections incoming from non-localhost addresses")
+                return
             }
 
             logger.info("SuperAccessDaemon is here.")
@@ -236,15 +271,11 @@ class SuperAccessDaemonClient(
                 return
             }
 
-            synchronized(responseReceiverLock) {
-                for ((condition, receiver) in responseReceiver.toMap()) {
-                    if (condition(response)) {
-                        receiver(response)
-                    }
-                }
-            }
-
             pendingRequests.remove(response.id)
+            val receiver = synchronized(responseReceiverLock) {
+                responseReceivers.remove(response.id)
+            }
+            receiver?.invoke(response)
         }
 
         override fun onError(p0: WebSocket?, p1: Exception?) {
@@ -253,7 +284,9 @@ class SuperAccessDaemonClient(
 
         override fun onStart() {
             fun startProcess() {
+                if (shuttingDown) return
                 executor.submit {
+                    if (shuttingDown) return@submit
                     logger.info("Starting SuperAccessDaemon on port $port")
 
                     val daemonArgs = buildList {
@@ -270,15 +303,20 @@ class SuperAccessDaemonClient(
                         daemonArgs
                     )
 
+                    if (shuttingDown) return@submit
+
                     if(processRestarts == 6) {
                         logger.error("SuperAccessDaemon restarted too many times, aborting.")
+                        onStartupFailed()
+                        startLock.withLock {
+                            startCondition.signalAll()
+                        }
                         return@submit
                     }
 
                     logger.error("SuperAccessDaemon exited with code $exitCode, restarting...")
-                    startProcess() // restart the process
-
                     processRestarts++
+                    startProcess() // restart the process
                 }
             }
 
@@ -289,8 +327,22 @@ class SuperAccessDaemonClient(
             pendingRequests[id] = receiver
 
             synchronized(responseReceiverLock) {
-                responseReceiver[{ it.id == id }] = receiver
+                responseReceivers[id] = receiver
             }
+        }
+
+        fun removeResponseReceiver(id: Int) {
+            pendingRequests.remove(id)
+            synchronized(responseReceiverLock) {
+                responseReceivers.remove(id)
+            }
+        }
+
+        fun shutdown() {
+            shuttingDown = true
+            notifyPendingRequestsOfFailure()
+            runCatching { stop(500) }
+            executor.shutdownNow()
         }
     }
 

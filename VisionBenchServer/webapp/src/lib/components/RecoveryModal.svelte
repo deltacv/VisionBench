@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { WorkspaceRecoveryItemInfo } from '../types';
 
 	let {
@@ -17,9 +18,10 @@
 	let busy = $state(false);
 
 	$effect(() => {
+		const prev = untrack(() => selected);
 		const next: Record<string, boolean> = {};
 		for (const item of items) {
-			next[item.id] = selected[item.id] ?? true;
+			next[item.id] = prev[item.id] ?? true;
 		}
 		selected = next;
 	});

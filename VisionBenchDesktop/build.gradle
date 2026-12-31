@@ -102,6 +102,9 @@ tasks.register('pack', PackageTask) {
 dependencies {
     api project(':VisionBenchCore')
     runtimeOnly files(project(':VisionBenchCore').tasks.named('assembleNativeResourcesMain'))
+    rootProject.ext.skikoRuntimeArtifacts.each { dep ->
+        runtimeOnly(dep)
+    }
 
     bootstrapImplementation "com.formdev:flatlaf:$flatlaf_version"
     bootstrapImplementation "com.fasterxml.jackson.core:jackson-databind:$jackson_version"
