@@ -73,6 +73,13 @@ class EOCVSimCommandInterface : Runnable {
     @JvmField
     var headless = false
 
+    @CommandLine.Option(
+        names = ["--dev-plugin"],
+        description = ["Loads a plugin JAR directly in dev mode, overriding installed or embedded copies of the same plugin (repeatable)"]
+    )
+    @JvmField
+    var devPluginPaths: List<String> = emptyList()
+
     override fun run() {
         val parameters = EOCVSim.Parameters()
 
@@ -83,6 +90,13 @@ class EOCVSimCommandInterface : Runnable {
         if (initialPipeline != null) {
             parameters.initialPipelineName = initialPipeline
             parameters.initialPipelineSource = initialPipelineSource
+        }
+
+        try {
+            parameters.devPlugins = EOCVSim.Parameters.resolveDevPlugins(devPluginPaths)
+        } catch (e: IllegalArgumentException) {
+            System.err.println(e.message)
+            exitProcess(1)
         }
 
         if (headless) {

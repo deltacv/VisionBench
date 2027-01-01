@@ -48,11 +48,31 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
     private val pipelineManager: PipelineManager by inject()
     private val visualizer: Visualizer by inject()
 
+    private var suppressSelectionEvents = false
+    private var beforeSelectedPipelineData: PipelineData? = null
+    private val pipelineDataMap = mutableMapOf<Int, PipelineData>()
+
     var selectedIndex: Int
         get() = indexMap[pipelineSelector.selectedIndex] ?: -1
         set(value) {
             SwingUtilities.invokeLater {
-                pipelineSelector.selectedIndex = indexMap.entries.find { it.value == value }?.key ?: -1
+                suppressSelectionEvents = true
+                try {
+                    val currentData = pipelineManager.pipelines.getOrNull(value)
+                    val row = if (currentData != null) {
+                        pipelineDataMap.entries.find {
+                            it.value === currentData || (it.value.clazz == currentData.clazz && it.value.source == currentData.source)
+                        }?.key ?: -1
+                    } else {
+                        indexMap.entries.find { it.value == value }?.key ?: -1
+                    }
+                    pipelineSelector.selectedIndex = row
+                    beforeSelectedPipeline = if (row >= 0) value else -1
+                    beforeSelectedPipelineData = if (row >= 0) pipelineDataMap[row] else null
+                    updateContextualAction(actionForListIndex(row))
+                } finally {
+                    suppressSelectionEvents = false
+                }
             }
         }
 
@@ -200,8 +220,46 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
             override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = updatePipelinesList()
         })
 
-        pipelineSelector.addListSelectionListener {
-            updateContextualAction(actionForListIndex(pipelineSelector.selectedIndex))
+        pipelineSelector.addListSelectionListener { e ->
+            if (e.valueIsAdjusting) return@addListSelectionListener
+            val listIndex = pipelineSelector.selectedIndex
+            updateContextualAction(actionForListIndex(listIndex))
+
+            if (suppressSelectionEvents) return@addListSelectionListener
+            if (!isActive || !allowPipelineSwitching || pipelineManager.activeControlInfo != null) return@addListSelectionListener
+
+            if (listIndex != -1) {
+                val selectedData = pipelineDataMap[listIndex] ?: return@addListSelectionListener
+                val sameAsBefore = beforeSelectedPipelineData?.let {
+                    it === selectedData || (it.clazz == selectedData.clazz && it.source == selectedData.source)
+                } ?: false
+
+                if (!sameAsBefore) {
+                    val requestSwitchToData = {
+                        pipelineManager.onUpdate.once {
+                            val liveIdx = pipelineManager.pipelines.indexOfFirst {
+                                it === selectedData || (it.clazz == selectedData.clazz && it.source == selectedData.source)
+                            }
+                            if (liveIdx >= 0) {
+                                pipelineManager.changePipeline(liveIdx)
+                            }
+                        }
+                    }
+
+                    if (!pipelineManager.paused) {
+                        requestSwitchToData()
+                        beforeSelectedPipelineData = selectedData
+                        beforeSelectedPipeline = indexMap[listIndex] ?: -1
+                    } else if (pipelineManager.pauseReason !== PipelineManager.PauseReason.IMAGE_ONE_ANALYSIS) {
+                        this@PipelineSelectorPanel.selectedIndex = beforeSelectedPipeline
+                    } else {
+                        pipelineManager.requestSetPaused(false)
+                        requestSwitchToData()
+                        beforeSelectedPipelineData = selectedData
+                        beforeSelectedPipeline = indexMap[listIndex] ?: -1
+                    }
+                }
+            }
         }
 
         pipelineSelector.addMouseListener(object : MouseAdapter() {
@@ -232,32 +290,6 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                             executePipelineActionWithSwingUi(this@PipelineSelectorPanel, it)
                         }
                     }
-                    return
-                }
-
-                if (e.clickCount != 1) return
-                if (!isActive || !allowPipelineSwitching || pipelineManager.activeControlInfo != null) return
-
-                if (listIndex != -1) {
-                    val pipeline = indexMap[listIndex] ?: return
-
-                    if (pipeline != beforeSelectedPipeline) {
-                        if (!pipelineManager.paused) {
-                            pipelineManager.requestChangePipeline(pipeline)
-                            beforeSelectedPipeline = pipeline
-                        } else {
-                            if (pipelineManager.pauseReason !== PipelineManager.PauseReason.IMAGE_ONE_ANALYSIS) {
-                                this@PipelineSelectorPanel.selectedIndex = beforeSelectedPipeline
-                            } else {
-                                pipelineManager.requestSetPaused(false)
-                                pipelineManager.requestChangePipeline(pipeline)
-                                beforeSelectedPipeline = pipeline
-                            }
-                        }
-                    }
-                    updateContextualAction(actionForListIndex(listIndex))
-                } else if (pipelineSelector.model.size > 0) {
-                    pipelineSelector.setSelectedIndex(0)
                 }
             }
         })
@@ -317,16 +349,16 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
 
     private fun actionForListIndex(listIndex: Int): PipelineManagerApi.PipelineActionDescriptor? {
         if (listIndex < 0) return null
-        val managerIdx = indexMap[listIndex] ?: return null
-        val data = pipelineManager.pipelines.getOrNull(managerIdx) ?: return null
+        val data = pipelineDataMap[listIndex] ?: return null
         return pipelineManager.getPipelineAction(data.clazz)
     }
 
     fun updatePipelinesList() = SwingUtilities.invokeLater {
         val listModel = DefaultListModel<String>()
-        var selectorIndex = Range.clip(listModel.size() - 1, 0, Int.MAX_VALUE)
+        var selectorIndex = 0
 
         indexMap.clear()
+        pipelineDataMap.clear()
 
         pipelinesData = pipelineManager.pipelines.toArray(arrayOf<PipelineData>())
 
@@ -337,15 +369,32 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                 if (query.isEmpty() || name.lowercase().contains(query)) {
                     listModel.addElement(name)
                     indexMap[selectorIndex] = managerIndex
+                    pipelineDataMap[selectorIndex] = pipeline
                     selectorIndex++
                 }
             }
         }
 
         pipelineSelector.fixedCellWidth = 240
-        pipelineSelector.model = listModel
-
-        updateContextualAction(actionForListIndex(pipelineSelector.selectedIndex))
+        suppressSelectionEvents = true
+        try {
+            pipelineSelector.model = listModel
+            val currentData = pipelineManager.currentPipelineData
+            val currentMgrIdx = pipelineManager.currentPipelineIndex
+            val restoredRow = if (currentData != null) {
+                pipelineDataMap.entries.find {
+                    it.value === currentData || (it.value.clazz == currentData.clazz && it.value.source == currentData.source)
+                }?.key ?: -1
+            } else {
+                indexMap.entries.find { it.value == currentMgrIdx }?.key ?: -1
+            }
+            pipelineSelector.selectedIndex = restoredRow
+            beforeSelectedPipeline = if (restoredRow >= 0) (indexMap[restoredRow] ?: -1) else -1
+            beforeSelectedPipelineData = if (restoredRow >= 0) pipelineDataMap[restoredRow] else null
+            updateContextualAction(actionForListIndex(restoredRow))
+        } finally {
+            suppressSelectionEvents = false
+        }
         revalAndRepaint()
     }
 

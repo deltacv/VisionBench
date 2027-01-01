@@ -6,6 +6,7 @@
 package org.deltacv.eocvsim.plugin.loader
 
 import com.github.serivesmejia.eocvsim.BuildInfo
+import com.github.serivesmejia.eocvsim.EOCVSim
 import com.github.serivesmejia.eocvsim.LifecycleSignal
 import com.github.serivesmejia.eocvsim.config.ConfigManager
 import com.github.serivesmejia.eocvsim.util.event.EventHandler
@@ -36,6 +37,7 @@ class PluginManager : OrchestrableSubsystemBase(), KoinComponent {
 
     private val classpathScan: InitClasspathScan by initDependency<InitClasspathScan>(inject())
     private val configManager: ConfigManager by initDependency(inject())
+    private val parameters: EOCVSim.Parameters by inject()
 
     private val onInitFinished: EventHandler by inject(named("onInitFinished"))
     private val outputHandler: PluginOutputHandler by inject()
@@ -98,6 +100,29 @@ class PluginManager : OrchestrableSubsystemBase(), KoinComponent {
 
         outputHandler.sendOutputLine("Initializing PluginManager")
 
+        val devPluginKeys = mutableSetOf<Pair<String, String>>()
+        val devPluginHashes = mutableSetOf<String>()
+
+        for (devPluginFile in parameters.devPlugins) {
+            try {
+                val loader = FilePluginLoaderImpl(
+                    pluginFile = devPluginFile,
+                    pluginSource = PluginSource.FILE,
+                    pluginManager = this,
+                    outputHandler = outputHandler
+                )
+
+                loader.fetchInfoFromToml()
+                _loaders.add(loader)
+                devPluginHashes.add(loader.hash())
+                devPluginKeys.add(loader.pluginInfo.name.lowercase() to loader.pluginInfo.author.lowercase())
+                logger.info("Added dev plugin '${loader.pluginInfo.nameWithVersionAndAuthor}' from ${devPluginFile.absolutePath}")
+            } catch (e: Throwable) {
+                outputHandler.sendOutputLine("Failure creating dev PluginLoader for ${devPluginFile.name}: ${e.message}")
+                logger.error("Failure creating dev PluginLoader for ${devPluginFile.name}", e)
+            }
+        }
+
         val pluginFilesInFolder = PLUGIN_FOLDER.listFiles()?.let {
             it.filter { file -> file.extension == "jar" }
         } ?: emptyList()
@@ -115,7 +140,7 @@ class PluginManager : OrchestrableSubsystemBase(), KoinComponent {
             _pluginFiles.addAll(pluginFilesInFolder)
         }
 
-        if (pluginFiles.isEmpty()) {
+        if (pluginFiles.isEmpty() && parameters.devPlugins.isEmpty()) {
             outputHandler.sendOutputLine("No plugin files to load")
         }
 
@@ -128,8 +153,13 @@ class PluginManager : OrchestrableSubsystemBase(), KoinComponent {
                     outputHandler = outputHandler
                 )
 
-                _loaders.add(loader)
                 loader.fetchInfoFromToml()
+                val key = loader.pluginInfo.name.lowercase() to loader.pluginInfo.author.lowercase()
+                if (loader.hash() in devPluginHashes || key in devPluginKeys) {
+                    logger.warn("Skipped loading '${loader.pluginInfo.nameWithVersionAndAuthor}' from plugins folder, overridden by dev plugin")
+                    continue
+                }
+                _loaders.add(loader)
             } catch (e: Throwable) {
                 outputHandler.sendOutputLine("Failure creating PluginLoader for ${pluginFile.name}: ${e.message}")
                 logger.error("Failure creating PluginLoader for ${pluginFile.name}", e)
@@ -141,7 +171,12 @@ class PluginManager : OrchestrableSubsystemBase(), KoinComponent {
 
         for(uri in classpathScan.scanResult!!.embeddedPlugins) {
             val loader = EmbeddedFilePluginLoader(uri.toURL(), pluginManager = this, outputHandler = outputHandler)
-            if(_loaders.map { it.hash() }.none { it == loader.hash() }) {
+            val alreadyLoaded = _loaders.any { existing ->
+                existing.hash() == loader.hash() ||
+                    (existing.pluginInfo.name.equals(loader.pluginInfo.name, ignoreCase = true) &&
+                        existing.pluginInfo.author.equals(loader.pluginInfo.author, ignoreCase = true))
+            }
+            if(!alreadyLoaded) {
                 _loaders.add(loader)
                 logger.info("Added $uri from embedded_plugins")
             } else {

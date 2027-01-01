@@ -382,6 +382,40 @@ class EOCVSim : KoinComponent {
          * Whether the specified pipeline must be searched in the CLASSPATH or from the workspace
          */
         var initialPipelineSource: PipelineSource? = null
+
+        /**
+         * Explicit plugin JARs passed via CLI (--dev-plugin) or system property (eocvsim.devPlugins).
+         * Loaded before PLUGIN_FOLDER and embedded_plugins, overriding duplicates.
+         */
+        var devPlugins: List<File> = emptyList()
+
+        companion object {
+            const val DEV_PLUGINS_PROPERTY = "eocvsim.devPlugins"
+
+            @JvmStatic
+            fun resolveDevPlugins(
+                cliPaths: List<String>,
+                sysProp: String? = System.getProperty(DEV_PLUGINS_PROPERTY)
+            ): List<File> {
+                val rawPaths = buildList {
+                    addAll(cliPaths)
+                    if (!sysProp.isNullOrBlank()) {
+                        addAll(sysProp.split(File.pathSeparatorChar))
+                    }
+                }.map { it.trim() }.filter { it.isNotEmpty() }
+
+                return rawPaths.distinct().map { raw ->
+                    var file = File(raw)
+                    if (!file.exists()) {
+                        file = File(System.getProperty("user.dir"), raw)
+                    }
+                    require(file.exists() && file.isFile) {
+                        "Dev plugin path is not valid or not a file: \"$raw\" (resolved to \"${file.absolutePath}\")"
+                    }
+                    file.canonicalFile
+                }
+            }
+        }
     }
 
 }

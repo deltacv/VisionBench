@@ -40,11 +40,14 @@ class PipelineListIconRenderer(
                 val data = pipelineManager.pipelines[managerIdx]
                 val action = pipelineManager.getPipelineAction(data.clazz)
 
+                val iconColor = if (isSelected) list.selectionForeground else list.foreground
                 label.toolTipText = action?.tooltip
-                label.icon = action?.icon ?: when (data.source) {
-                    PipelineSource.COMPILED_ON_RUNTIME, PipelineSource.PLUGIN -> gearsIcon
-                    else -> hammerIcon
-                }
+                label.icon = SwingApiIcons.resolve(action?.apiIcon, 15, iconColor)
+                    ?: action?.icon
+                    ?: when (data.source) {
+                        PipelineSource.COMPILED_ON_RUNTIME, PipelineSource.PLUGIN -> gearsIcon
+                        else -> hammerIcon
+                    }
             }
         } catch (_: Exception) { }
 

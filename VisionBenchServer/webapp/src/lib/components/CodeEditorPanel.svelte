@@ -330,13 +330,62 @@
 		}
 	}
 
+	let hostedSessionError = $state<string | null>(null);
+	let hostedReopenAttempts = 0;
+
+	async function handleServerReconnected() {
+		await Promise.all([loadFiles(), loadFileHandlers()]);
+		const currentPath = activePath;
+		if (
+			currentPath &&
+			!isWorkspaceConfigActive &&
+			activeFileHandler &&
+			activeInteractiveMode === 'ui'
+		) {
+			hostedReopenAttempts = 0;
+			hostedSessionError = null;
+			hostedEditorBasePath = null;
+			await openHostedEditor(currentPath);
+		}
+	}
+
+	function handleHostedSessionLost() {
+		const currentPath = activePath;
+		if (
+			!currentPath ||
+			isWorkspaceConfigActive ||
+			!activeFileHandler ||
+			activeInteractiveMode !== 'ui'
+		) {
+			return;
+		}
+		if (hostedReopenAttempts < 2) {
+			hostedReopenAttempts++;
+			hostedEditorBasePath = null;
+			openHostedEditor(currentPath);
+		} else {
+			hostedEditorBasePath = null;
+			hostedSessionError = `${activeFileHandler.label} stopped unexpectedly.`;
+		}
+	}
+
+	function retryHostedEditor() {
+		const currentPath = activePath;
+		if (!currentPath) return;
+		hostedReopenAttempts = 0;
+		hostedSessionError = null;
+		openHostedEditor(currentPath);
+	}
+
 	onMount(() => {
 		lastWorkspaceName = workspaceName;
 		initEditor();
 		window.addEventListener('visionbench:fileEditorDirty', handleHostedDirtyEvent);
+		window.addEventListener('visionbench:serverReconnected', handleServerReconnected);
 		window.addEventListener('beforeunload', handleBeforeUnload);
 		return () => {
 			window.removeEventListener('visionbench:fileEditorDirty', handleHostedDirtyEvent);
+			window.removeEventListener('visionbench:serverReconnected', handleServerReconnected);
 			window.removeEventListener('beforeunload', handleBeforeUnload);
 		};
 	});
@@ -713,6 +762,7 @@
 	async function openHostedEditor(path: string) {
 		const token = ++hostedOpenToken;
 		loadingHostedEditor = true;
+		hostedSessionError = null;
 		try {
 			const res = await fetch('/api/editor/file-handlers/open', {
 				method: 'POST',
@@ -952,6 +1002,9 @@
 	function performSwitchToTab(path: string) {
 		const nextTab = openTabs[path];
 		if (!nextTab || !editorInstance) return;
+
+		hostedReopenAttempts = 0;
+		hostedSessionError = null;
 
 		if (!path.endsWith('.java') && fileHandlers.length === 0) {
 			loadFileHandlers();
@@ -1802,14 +1855,36 @@
 							</div>
 						{/if}
 						<div class="w-full h-full" class:hidden={showHostedLoading}>
-							<HostedCanvasEditor basePath={hostedEditorBasePath} />
+							<HostedCanvasEditor basePath={hostedEditorBasePath} onSessionLost={handleHostedSessionLost} />
 						</div>
 					</div>
 				{:else if !isWorkspaceConfigActive && activeFileHandler && activeInteractiveMode === 'ui' && activePath}
 					<div class="absolute inset-0 z-10 bg-[#1e1e1e]">
-						<div class="w-full h-full flex items-center justify-center">
-							<InitializingIndicator label="Initializing" />
-						</div>
+						{#if hostedSessionError}
+							<div class="w-full h-full flex flex-col items-center justify-center gap-3 px-6 text-center">
+								<p class="text-xs text-zinc-300">{hostedSessionError}</p>
+								<div class="flex items-center gap-2">
+									<button
+										type="button"
+										onclick={retryHostedEditor}
+										class="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 cursor-pointer"
+									>
+										Reopen Editor
+									</button>
+									<button
+										type="button"
+										onclick={() => activePath && applyInteractiveViewMode(activePath, 'json')}
+										class="rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-700 cursor-pointer"
+									>
+										Text View
+									</button>
+								</div>
+							</div>
+						{:else}
+							<div class="w-full h-full flex items-center justify-center">
+								<InitializingIndicator label="Initializing" />
+							</div>
+						{/if}
 					</div>
 				{/if}
 				<div bind:this={editorContainer} class="w-full h-full"></div>

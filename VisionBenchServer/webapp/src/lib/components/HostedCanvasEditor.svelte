@@ -3,9 +3,11 @@
 	import InitializingIndicator from './InitializingIndicator.svelte';
 
 	let {
-		basePath
+		basePath,
+		onSessionLost
 	}: {
 		basePath: string;
+		onSessionLost?: () => void;
 	} = $props();
 
 	let containerEl: HTMLDivElement | undefined = $state();
@@ -125,6 +127,7 @@
 		let pendingPointerMove: { x: number; y: number } | null = null;
 		let lastSentSizeKey = '';
 		let lastMismatchSyncAt = 0;
+		let failedAttempts = 0;
 
 		let webglRenderer: WebGlRendererInstance | null = null;
 		let ctx: CanvasRenderingContext2D | null = null;
@@ -435,10 +438,22 @@
 
 		async function connect() {
 			if (disposed) return;
-			statusText = 'Connecting...';
+			statusText = failedAttempts > 0 ? 'Reconnecting...' : 'Connecting...';
 			try {
 				await ensureWebGlScript(bp);
-				const cfg = await fetch(`${bp}config.json`).then((r) => r.json());
+				const cfgRes = await fetch(`${bp}config.json`);
+				if (disposed) return;
+				if (!cfgRes.ok) {
+					failedAttempts++;
+					if ((cfgRes.status === 404 || cfgRes.status === 410 || failedAttempts >= 2) && onSessionLost) {
+						onSessionLost();
+						return;
+					}
+					statusText = 'Reconnecting...';
+					reconnectTimer = setTimeout(connect, 1200);
+					return;
+				}
+				const cfg = await cfgRes.json();
 				if (disposed) return;
 
 				const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -455,6 +470,7 @@
 						ws?.close();
 						return;
 					}
+					failedAttempts = 0;
 					statusText = null;
 					lastSentSizeKey = '';
 					const rect = targetContainer.getBoundingClientRect();
@@ -489,6 +505,11 @@
 						statusText = 'Unauthorized.';
 						return;
 					}
+					failedAttempts++;
+					if (failedAttempts >= 2 && onSessionLost) {
+						onSessionLost();
+						return;
+					}
 					statusText = 'Reconnecting...';
 					reconnectTimer = setTimeout(connect, 1200);
 				};
@@ -511,6 +532,11 @@
 				};
 			} catch {
 				if (!disposed) {
+					failedAttempts++;
+					if (failedAttempts >= 2 && onSessionLost) {
+						onSessionLost();
+						return;
+					}
 					statusText = 'Reconnecting...';
 					reconnectTimer = setTimeout(connect, 1500);
 				}

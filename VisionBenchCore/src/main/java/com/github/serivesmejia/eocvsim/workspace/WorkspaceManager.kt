@@ -44,7 +44,6 @@ import java.util.concurrent.CopyOnWriteArrayList
  * WorkspaceManager class to manage the user-defined workspace/project
  * and to handle the workspace configuration file (`eocvsim_workspace.json`).
  */
-@OptIn(DelicateCoroutinesApi::class)
 class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
 
     companion object {
@@ -186,10 +185,26 @@ class WorkspaceManager : OrchestrableSubsystemBase(), KoinComponent {
                     cachedWorkspConfig = workspaceConfigLoader.loadWorkspaceConfig() ?: WorkspaceConfig().also {
                         workspaceConfigLoader.saveWorkspaceConfig(it)
                     }
+                } else if (!workspaceConfigLoader.workspaceConfigFile.exists()) {
+                    workspaceConfigLoader.workspaceFile = workspaceFile
+                    workspaceConfigLoader.saveWorkspaceConfig(cachedWorkspConfig!!)
                 }
                 return cachedWorkspConfig!!
             }
         }
+
+    fun ensureWorkspaceConfigFileExists(): File {
+        synchronized(configLock) {
+            workspaceConfigLoader.workspaceFile = workspaceFile
+            if (!workspaceConfigLoader.workspaceConfigFile.exists()) {
+                val cfg = cachedWorkspConfig ?: WorkspaceConfig()
+                cachedWorkspConfig = cfg
+                workspaceConfigLoader.saveWorkspaceConfig(cfg)
+                logger.info("Recreated missing eocvsim_workspace.json in ${workspaceFile.absolutePath}")
+            }
+            return workspaceConfigLoader.workspaceConfigFile
+        }
+    }
 
     /**
      * The relative path to the sources folder specified in the workspace configuration

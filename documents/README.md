@@ -7,6 +7,7 @@ This directory contains subsystem guides for the project’s major runtime areas
 - `VisionBenchCore/` — core simulator engine, configuration, input sources, workspaces, live tuning, plugins, and pipeline runtime
 - `VisionBenchDesktop/` — desktop Swing application (`Main.kt`, `Visualizer`, themes, dialogs, and embedded VisionGraph plugin)
 - `VisionBenchServer/` — headless Javalin HTTP/WebSocket + MJPEG server (`ServerMain.kt`) and SvelteKit frontend (`webapp/`)
+- `VisionBenchGradlePlugin/` — Gradle plugin (`org.deltacv.visionbench.gradleplugin`) with dependency helpers, signing, and Desktop/Server dev runners
 - `Common/` — shared orchestration (`Orchestrator`, `OrchestrableSubsystemBase`), `EventHandler`, statistics, and utility libraries
 - `FtcVision/` — OpenCV rendering (`SwingOpenCvViewport`, `OffscreenSkiaOpenCvViewport`) and EasyOpenCV/FTC compatibility layer
 - `TeamCode/` — sample FTC-style pipeline code and examples
@@ -26,6 +27,7 @@ This directory contains subsystem guides for the project’s major runtime areas
 - [10-runtime-utilities.md](./10-runtime-utilities.md) — event handling, lifecycle orchestration, and shared runtime infrastructure
 - [11-tunable-fields.md](./11-tunable-fields.md) — live pipeline tuning, reflection-driven field discovery, and the runtime editor system
 - [12-server-and-webapp.md](./12-server-and-webapp.md) — headless Javalin REST/WebSocket server, MJPEG streaming, NetworkTables bridge, and SvelteKit webapp
+- [13-plugin-dev-toolchain.md](./13-plugin-dev-toolchain.md) — `--dev-plugin` runtime mode, `org.deltacv.visionbench.gradleplugin` Gradle DSL, signing, and composite builds
 
 ## Core execution path
 

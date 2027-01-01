@@ -100,6 +100,21 @@ class PluginOutput(
 
         output.setLocationRelativeTo(null)
         output.defaultCloseOperation = WindowConstants.HIDE_ON_CLOSE
+
+        if (outputHandler is VisualPluginOutputHandler) {
+            val (buffered, sig) = outputHandler.consumeBufferedOutput()
+            if (buffered.isNotEmpty()) {
+                mavenOutputPanel.outputArea.text = buffered
+            }
+            if (sig == PluginDialogSignal.ShowOutput) {
+                output.isVisible = true
+                tabbedPane.selectedIndex = tabbedPane.indexOfTab("Output")
+            } else if (sig == PluginDialogSignal.ShowPlugins) {
+                output.isVisible = true
+                tabbedPane.selectedIndex = tabbedPane.indexOfTab("Plugins")
+                tabbedPane.setComponentAt(0, makePluginManagerPanel())
+            }
+        }
     }
 
     private fun registerListeners() {

@@ -21,6 +21,7 @@ import com.github.serivesmejia.eocvsim.gui.component.tuner.TunableFieldPanel
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.InputSourceDropTarget
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.ProjectHeaderBar
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.SidebarPanel
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.SkikoCanvasTabPanel
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.TopMenuBar
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.opmode.OpModeSelectorPanel
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.opmode.SidebarOpModeTabPanel
@@ -42,6 +43,8 @@ import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import com.github.serivesmejia.eocvsim.workspace.util.VSCodeLauncher
 import com.github.serivesmejia.eocvsim.workspace.util.template.GradleWorkspaceTemplate
 import com.qualcomm.robotcore.eventloop.opmode.OpMode
+import org.deltacv.eocvsim.plugin.api.CanvasEditorOpenResult
+import org.deltacv.eocvsim.plugin.api.WorkspaceFileEditorDescriptor
 import org.deltacv.eocvsim.plugin.api.WorkspaceTemplateDescriptor
 import org.deltacv.common.pipeline.PipelineStatisticsCalculator
 import org.deltacv.common.util.loggerForThis
@@ -58,9 +61,14 @@ import org.koin.core.qualifier.named
 import org.opencv.core.Size
 import org.openftc.easyopencv.OpenCvViewport
 import java.awt.BorderLayout
-import java.util.concurrent.CancellationException
+import java.awt.Color
+import java.awt.Cursor
 import java.awt.Dimension
+import java.awt.FlowLayout
+import java.awt.Font
+import java.awt.Insets
 import java.awt.Taskbar
+import java.util.concurrent.CancellationException
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.WindowAdapter
@@ -130,6 +138,14 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
 
     lateinit var tunerCollapsible: CollapsiblePanelX
         private set
+
+    lateinit var mainTabbedPane: JTabbedPane
+        private set
+
+    private var activeEditorPath: String? = null
+    private var activeEditorDescriptor: WorkspaceFileEditorDescriptor? = null
+    private var activeEditorPanel: SkikoCanvasTabPanel? = null
+    private var suppressTabChangePrompt = false
 
     private var title = "VisionBench v" + BuildInfo.STANDARD_VERSION_STRING
     private var titleMsg = "No pipeline"
@@ -205,8 +221,6 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         val skiaPanel = viewport.skiaPanel()
         skiaPanel.layout = BorderLayout()
 
-        frame.add(skiaPanel)
-
         menuBar = TopMenuBar()
         tunerMenuPanel = JPanel()
 
@@ -249,8 +263,37 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         onPluginGuiAttachment.run()
         onPluginGuiAttachment.callRightAway = EventHandler.CallRightAway.InPlace
 
-        frame.add(tunerCollapsible, BorderLayout.SOUTH)
-        frame.add(sidebarContainer, BorderLayout.EAST)
+        val visualizerTabRoot = JPanel(BorderLayout()).apply {
+            add(skiaPanel, BorderLayout.CENTER)
+            add(tunerCollapsible, BorderLayout.SOUTH)
+            add(sidebarContainer, BorderLayout.EAST)
+        }
+
+        mainTabbedPane = JTabbedPane().apply {
+            tabLayoutPolicy = JTabbedPane.SCROLL_TAB_LAYOUT
+            addTab("Visualizer", visualizerTabRoot)
+        }
+
+        mainTabbedPane.addChangeListener {
+            if (suppressTabChangePrompt) return@addChangeListener
+            val idx = mainTabbedPane.selectedIndex
+            if (idx == 0) {
+                if (activeEditorPath != null && !confirmSaveOrDiscardIfDirty()) {
+                    suppressTabChangePrompt = true
+                    mainTabbedPane.selectedIndex = 1
+                    suppressTabChangePrompt = false
+                    return@addChangeListener
+                }
+                if (pipelineManager.currentUnwrappedPipeline !is OpMode && pipelineManager.currentPipeline != null) {
+                    runCatching { viewport.activate() }
+                }
+            } else if (idx == 1) {
+                runCatching { viewport.deactivate() }
+                activeEditorPanel?.requestEditorFocus()
+            }
+        }
+
+        frame.add(mainTabbedPane, BorderLayout.CENTER)
 
         frame.size = Dimension(780, 645)
         frame.minimumSize = frame.size
@@ -341,6 +384,7 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
 
         frame.addWindowListener(object : WindowAdapter() {
             override fun windowClosing(e: WindowEvent) {
+                if (!confirmAndCloseActiveEditor()) return
                 if (!workspaceManager.canCloseCurrentWorkspace()) return
                 lifecycleChannel.trySend(LifecycleSignal.Destroy(Reason.USER_REQUESTED))
             }
@@ -363,12 +407,186 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         }
     }
 
+    fun openWorkspaceFileEditor(relativePath: String) {
+        val normalized = relativePath.trim().replace('\\', '/').trimStart('/')
+        if (normalized.isEmpty()) return
+
+        val runOnEdt = Runnable {
+            if (activeEditorPath == normalized && mainTabbedPane.tabCount > 1) {
+                mainTabbedPane.selectedIndex = 1
+                activeEditorPanel?.requestEditorFocus()
+                return@Runnable
+            }
+
+            if (activeEditorPath != null && !confirmAndCloseActiveEditor()) {
+                return@Runnable
+            }
+
+            val editor = workspaceManager.findFileEditorForPath(normalized)
+            val onOpenCanvas = editor?.onOpenCanvas
+            if (editor == null || onOpenCanvas == null) {
+                JOptionPane.showMessageDialog(
+                    frame,
+                    "No desktop canvas editor is registered for '$normalized'.",
+                    "Open Editor",
+                    JOptionPane.INFORMATION_MESSAGE
+                )
+                return@Runnable
+            }
+
+            when (val result = onOpenCanvas(normalized)) {
+                is CanvasEditorOpenResult.Failed -> {
+                    JOptionPane.showMessageDialog(
+                        frame,
+                        result.message,
+                        editor.label,
+                        JOptionPane.ERROR_MESSAGE
+                    )
+                }
+                is CanvasEditorOpenResult.Ready -> {
+                    val panel = SkikoCanvasTabPanel(
+                        renderer = result.renderer,
+                        onCloseRequested = { confirmAndCloseActiveEditor() }
+                    )
+                    activeEditorPath = normalized
+                    activeEditorDescriptor = editor
+                    activeEditorPanel = panel
+
+                    val fileName = normalized.substringAfterLast('/')
+                    suppressTabChangePrompt = true
+                    try {
+                        mainTabbedPane.addTab(fileName, panel)
+                        val tabIdx = mainTabbedPane.tabCount - 1
+                        mainTabbedPane.setTabComponentAt(tabIdx, createClosableTabHeader(fileName, normalized))
+                        mainTabbedPane.selectedIndex = tabIdx
+                    } finally {
+                        suppressTabChangePrompt = false
+                    }
+
+                    runCatching { viewport.deactivate() }
+                    panel.requestEditorFocus()
+                }
+            }
+        }
+
+        if (SwingUtilities.isEventDispatchThread()) {
+            runOnEdt.run()
+        } else {
+            SwingUtilities.invokeLater(runOnEdt)
+        }
+    }
+
+    private fun createClosableTabHeader(title: String, fullPath: String): JPanel {
+        val header = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
+            isOpaque = false
+            toolTipText = fullPath
+        }
+        val label = JLabel(title).apply {
+            toolTipText = fullPath
+        }
+        val closeBtn = JButton("×").apply {
+            isFocusable = false
+            isContentAreaFilled = false
+            isBorderPainted = false
+            margin = Insets(0, 4, 0, 4)
+            font = font.deriveFont(Font.BOLD, 13f)
+            toolTipText = "Close editor"
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            addMouseListener(object : MouseAdapter() {
+                override fun mouseEntered(e: MouseEvent) {
+                    foreground = Color(0xF8, 0x71, 0x71)
+                }
+                override fun mouseExited(e: MouseEvent) {
+                    foreground = UIManager.getColor("Label.foreground")
+                }
+            })
+            addActionListener {
+                confirmAndCloseActiveEditor()
+            }
+        }
+        header.add(label)
+        header.add(closeBtn)
+        return header
+    }
+
+    private fun confirmSaveOrDiscardIfDirty(): Boolean {
+        val path = activeEditorPath ?: return true
+        val editor = activeEditorDescriptor ?: return true
+        val dirty = runCatching { editor.isDirty?.invoke(path) ?: false }.getOrDefault(false)
+        if (!dirty) return true
+
+        val fileName = path.substringAfterLast('/')
+        val choice = JOptionPane.showOptionDialog(
+            frame,
+            "\"$fileName\" has unsaved changes. Save before continuing?",
+            "Unsaved Changes",
+            JOptionPane.YES_NO_CANCEL_OPTION,
+            JOptionPane.WARNING_MESSAGE,
+            null,
+            arrayOf("Save", "Discard", "Cancel"),
+            "Save"
+        )
+
+        return when (choice) {
+            0 -> {
+                val saveRes = runCatching { editor.onSave?.invoke(path) }.getOrNull()
+                if (saveRes != null && !saveRes.success) {
+                    JOptionPane.showMessageDialog(
+                        frame,
+                        saveRes.message ?: "Failed to save $fileName",
+                        editor.label,
+                        JOptionPane.ERROR_MESSAGE
+                    )
+                    false
+                } else {
+                    true
+                }
+            }
+            1 -> {
+                runCatching { editor.onDiscard?.invoke(path) }
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun confirmAndCloseActiveEditor(): Boolean {
+        val path = activeEditorPath ?: return true
+        if (!confirmSaveOrDiscardIfDirty()) return false
+
+        val editor = activeEditorDescriptor
+        val panel = activeEditorPanel
+
+        activeEditorPath = null
+        activeEditorDescriptor = null
+        activeEditorPanel = null
+
+        suppressTabChangePrompt = true
+        try {
+            if (mainTabbedPane.tabCount > 1) {
+                mainTabbedPane.removeTabAt(1)
+            }
+            mainTabbedPane.selectedIndex = 0
+        } finally {
+            suppressTabChangePrompt = false
+        }
+
+        runCatching { editor?.onClose?.invoke(path) }
+        runCatching { panel?.dispose() }
+        if (pipelineManager.currentUnwrappedPipeline !is OpMode && pipelineManager.currentPipeline != null) {
+            runCatching { viewport.activate() }
+        }
+        return true
+    }
+
     override suspend fun destroy() {
         osThemeListener?.let { listener ->
             runCatching { OsThemeDetector.getDetector().removeListener(listener) }
             osThemeListener = null
         }
         SwingUtilities.invokeLater {
+            runCatching { activeEditorPanel?.dispose() }
+            activeEditorPanel = null
             frame.isVisible = false
             viewport.dispose()
             frame.dispose()

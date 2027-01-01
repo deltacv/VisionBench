@@ -164,8 +164,15 @@
 			const text = detail.title ? `${detail.title}: ${detail.message}` : detail.message;
 			showToast(text, kind);
 		};
+		const onServerReconnected = () => {
+			streamNonce += 1;
+		};
 		window.addEventListener('visionbench:notification', onNotification);
-		return () => window.removeEventListener('visionbench:notification', onNotification);
+		window.addEventListener('visionbench:serverReconnected', onServerReconnected);
+		return () => {
+			window.removeEventListener('visionbench:notification', onNotification);
+			window.removeEventListener('visionbench:serverReconnected', onServerReconnected);
+		};
 	});
 </script>
 
@@ -196,6 +203,7 @@
 			{#if mainView === 'stream'}
 				<StreamViewport
 					status={bench.status}
+					wsConnected={bench.wsConnected}
 					{streamUrl}
 					{copiedStreamUrl}
 					onToggleOverlay={bench.toggleOverlay}
@@ -241,6 +249,7 @@
 				<div class="h-[260px] shrink-0 flex flex-col min-h-0">
 					<StreamViewport
 						status={bench.status}
+						wsConnected={bench.wsConnected}
 						{streamUrl}
 						{copiedStreamUrl}
 						compact={true}

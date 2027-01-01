@@ -1,0 +1,56 @@
+plugins {
+    id 'org.jetbrains.kotlin.jvm' version '2.3.21'
+    id 'java-gradle-plugin'
+    id 'signing'
+    id 'com.vanniktech.maven.publish' version '0.30.0'
+}
+
+group = 'org.deltacv.VisionBench'
+version = findProperty('version') ?: '2027.1.0-dev'
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+def useLowercaseCoords = gradle.startParameter.taskNames.any { it.contains("GitHubPackages") } ||
+        project.hasProperty("lowercaseCoords")
+
+if (useLowercaseCoords) {
+    mavenPublishing {
+        coordinates(
+            project.group.toString().toLowerCase(Locale.ROOT),
+            project.name.toLowerCase(Locale.ROOT),
+            project.version.toString()
+        )
+    }
+}
+
+publishing {
+    repositories {
+        maven {
+            name = "GitHubPackages"
+            url = uri("https://maven.pkg.github.com/deltacv/VisionBench")
+            credentials {
+                username = project.findProperty("gpr.user")?.toString() ?: System.getenv("GITHUB_ACTOR")
+                password = project.findProperty("gpr.key")?.toString() ?: System.getenv("GITHUB_TOKEN")
+            }
+        }
+    }
+}
+
+gradlePlugin {
+    plugins {
+        visionBenchPlugin {
+            id = 'org.deltacv.visionbench.gradleplugin'
+            implementationClass = 'org.deltacv.visionbench.gradle.VisionBenchPlugin'
+            displayName = 'VisionBench Plugin Toolchain'
+            description = 'Dependency helpers, signing integration, and Desktop/Server dev runners for VisionBench plugins.'
+        }
+    }
+}

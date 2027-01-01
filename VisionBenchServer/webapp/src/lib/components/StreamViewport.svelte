@@ -3,6 +3,7 @@
 
 	interface Props {
 		status: Status | null;
+		wsConnected: boolean;
 		streamUrl: string;
 		copiedStreamUrl: boolean;
 		compact?: boolean;
@@ -14,6 +15,7 @@
 
 	let {
 		status,
+		wsConnected,
 		streamUrl,
 		copiedStreamUrl,
 		compact = false,
@@ -24,7 +26,25 @@
 	}: Props = $props();
 
 	let container: HTMLElement | null = $state(null);
+	let imgEl: HTMLImageElement | undefined = $state();
 	let showMenu = $state(false);
+	let streamLoaded = $state(false);
+
+	$effect(() => {
+		// Reset loaded state whenever streamUrl changes
+		void streamUrl;
+		streamLoaded = false;
+	});
+
+	$effect(() => {
+		if (!wsConnected || !streamUrl || streamLoaded) return;
+		const timer = setInterval(() => {
+			if (!streamLoaded || !imgEl || imgEl.naturalWidth === 0) {
+				onReload();
+			}
+		}, 2000);
+		return () => clearInterval(timer);
+	});
 
 	function toggleFullscreen() {
 		if (!container) return;
@@ -106,16 +126,6 @@
 						</button>
 						<button
 							type="button"
-							onclick={() => {
-								showMenu = false;
-								onReload();
-							}}
-							class="w-full text-left px-3 py-1.5 text-zinc-200 hover:bg-zinc-800 cursor-pointer"
-						>
-							Reload Stream
-						</button>
-						<button
-							type="button"
 							disabled={!streamUrl}
 							onclick={() => {
 								showMenu = false;
@@ -161,13 +171,6 @@
 				</button>
 				<button
 					type="button"
-					onclick={onReload}
-					class="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-700 transition cursor-pointer"
-				>
-					Reload
-				</button>
-				<button
-					type="button"
 					onclick={toggleFullscreen}
 					class="rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-700 transition cursor-pointer"
 				>
@@ -190,8 +193,17 @@
 	<div class="relative flex-1 bg-black flex items-center justify-center p-2 overflow-hidden {compact ? 'min-h-0' : 'min-h-[360px]'}">
 		{#if streamUrl}
 			<img
+				bind:this={imgEl}
 				src={streamUrl}
 				alt="VisionBench MJPEG Stream"
+				onload={() => {
+					if (imgEl && imgEl.naturalWidth > 0) {
+						streamLoaded = true;
+					}
+				}}
+				onerror={() => {
+					streamLoaded = false;
+				}}
 				class="max-h-full max-w-full w-auto h-auto object-contain rounded"
 			/>
 		{:else}

@@ -134,21 +134,39 @@ data class ConfigSectionSchema(
     val settingFields: List<ConfigFieldSchema> = emptyList()
 )
 
+sealed interface WebEditorOpenResult {
+    data class Ready(val basePath: String, val message: String? = null) : WebEditorOpenResult
+    data class Failed(val message: String) : WebEditorOpenResult
+}
+
+sealed interface CanvasEditorOpenResult {
+    data class Ready(val renderer: SkikoCanvasRenderer, val message: String? = null) : CanvasEditorOpenResult
+    data class Failed(val message: String) : CanvasEditorOpenResult
+}
+
 /**
- * Registers an embedded interactive editor for specific file extensions in the web Code Editor.
- * [onOpen] receives the workspace-relative file path and should return a [WorkspaceActionResult]
- * whose `openUrl` points to the hosted editor base path (e.g. `/plugins/<author>/<plugin>/editor/`).
+ * Registers an embedded interactive editor for specific file extensions.
+ *
+ * Plugins may implement [onOpenWeb] (returning a web proxy basePath for VisionBenchServer),
+ * [onOpenCanvas] (returning a [SkikoCanvasRenderer] for VisionBenchDesktop), or both.
  */
 data class WorkspaceFileEditorDescriptor(
     val id: String,
     val label: String,
     val extensions: List<String>,
-    val onOpen: (relativePath: String) -> WorkspaceActionResult,
+    val onOpenWeb: ((relativePath: String) -> WebEditorOpenResult)? = null,
+    val onOpenCanvas: ((relativePath: String) -> CanvasEditorOpenResult)? = null,
     val onClose: ((relativePath: String) -> Unit)? = null,
     val onSave: ((relativePath: String) -> WorkspaceActionResult)? = null,
     val onDiscard: ((relativePath: String) -> Unit)? = null,
     val isDirty: ((relativePath: String) -> Boolean)? = null
-)
+) {
+    init {
+        require(onOpenWeb != null || onOpenCanvas != null) {
+            "WorkspaceFileEditorDescriptor must provide at least one of onOpenWeb or onOpenCanvas"
+        }
+    }
+}
 
 /**
  * Guard consulted before closing or switching away from the active project

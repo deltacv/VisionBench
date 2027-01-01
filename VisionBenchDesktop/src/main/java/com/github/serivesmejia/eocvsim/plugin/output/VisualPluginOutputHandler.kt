@@ -29,6 +29,18 @@ class VisualPluginOutputHandler : PluginOutputHandler {
     override val onOutput = ParamEventHandler<String>("PluginOutput")
     override val onDialogSignal = ParamEventHandler<PluginDialogSignal>("PluginDialogSignal")
 
+    private val historyLock = Any()
+    private val outputBuffer = StringBuilder()
+    @Volatile
+    private var pendingSignal: PluginDialogSignal? = null
+
+    fun consumeBufferedOutput(): Pair<String, PluginDialogSignal?> = synchronized(historyLock) {
+        val text = outputBuffer.toString()
+        val sig = pendingSignal
+        pendingSignal = null
+        text to sig
+    }
+
     /**
      * Sends an output message. Emitted via [onOutput] event and logged.
      */
@@ -39,6 +51,10 @@ class VisualPluginOutputHandler : PluginOutputHandler {
             logger.info(trimmed)
         }
 
+        synchronized(historyLock) {
+            outputBuffer.append(message)
+        }
+
         // Emit event
         onOutput.run(message)
     }
@@ -47,6 +63,9 @@ class VisualPluginOutputHandler : PluginOutputHandler {
      * Sends a dialog control signal (structured, not magic codes).
      */
     override fun sendDialogSignal(signal: PluginDialogSignal) {
+        synchronized(historyLock) {
+            pendingSignal = signal
+        }
         onDialogSignal.run(signal)
     }
 

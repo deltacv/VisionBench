@@ -500,6 +500,13 @@ private fun executeDeclarativeActionWithSwingUi(
                     if (result.success) JOptionPane.INFORMATION_MESSAGE else JOptionPane.ERROR_MESSAGE
                 )
             }
+            val openUrl = result.openUrl
+            if (result.success && openUrl != null && openUrl.startsWith("#code:")) {
+                val relPath = openUrl.removePrefix("#code:")
+                runCatching {
+                    org.koin.core.context.GlobalContext.get().get<Visualizer>().openWorkspaceFileEditor(relPath)
+                }
+            }
         }
     }
 }

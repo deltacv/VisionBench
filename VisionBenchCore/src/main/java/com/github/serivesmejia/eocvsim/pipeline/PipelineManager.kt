@@ -675,6 +675,9 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
         } else {
             pipelineActions[pipelineClass] = action
         }
+        if (pipelines.any { it.clazz == pipelineClass }) {
+            onPipelineListRefresh.run()
+        }
     }
 
     fun getPipelineAction(pipelineClass: Class<*>): PipelineManagerApi.PipelineActionDescriptor? =

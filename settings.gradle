@@ -23,3 +23,5 @@ include 'VisionBenchDesktop'
 include 'VisionBenchServer'
 include 'Common'
 include 'FtcVision'
+
+includeBuild 'VisionBenchGradlePlugin'

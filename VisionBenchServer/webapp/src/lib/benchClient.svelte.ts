@@ -93,9 +93,13 @@ export function createBenchClient() {
 	let wsDisposed = false;
 	let activeWs: WebSocket | null = null;
 	let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	let wsConnected = $state(false);
+	let hasConnectedOnce = false;
+	let needsReconnectNotify = false;
 
 	function disconnectWebSocket() {
 		wsDisposed = true;
+		wsConnected = false;
 		if (wsReconnectTimer) {
 			clearTimeout(wsReconnectTimer);
 			wsReconnectTimer = null;
@@ -124,6 +128,8 @@ export function createBenchClient() {
 				ws.close();
 				return;
 			}
+			wsConnected = true;
+			hasConnectedOnce = true;
 			pollSuperAccessDaemon();
 		};
 
@@ -141,6 +147,10 @@ export function createBenchClient() {
 					tunables = msg.tunables ?? [];
 					if (msg.workspace) workspace = msg.workspace;
 					if (msg.superAccessPending) pollSuperAccessDaemon();
+					if (needsReconnectNotify && typeof window !== 'undefined') {
+						needsReconnectNotify = false;
+						window.dispatchEvent(new CustomEvent('visionbench:serverReconnected'));
+					}
 					break;
 				case 'status':
 					status = msg.data;
@@ -225,6 +235,8 @@ export function createBenchClient() {
 
 		ws.onclose = () => {
 			if (activeWs === ws) activeWs = null;
+			wsConnected = false;
+			if (hasConnectedOnce) needsReconnectNotify = true;
 			if (!wsDisposed) {
 				wsReconnectTimer = setTimeout(connectWebSocket, 1500);
 			}
@@ -367,6 +379,9 @@ export function createBenchClient() {
 		},
 		get pendingSuperAccessPrompts() {
 			return pendingSuperAccessPrompts;
+		},
+		get wsConnected() {
+			return wsConnected;
 		},
 		fetchAll,
 		refreshWorkspace,

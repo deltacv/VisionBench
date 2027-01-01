@@ -43,6 +43,7 @@ class ServerMatPoster(
     private var running = true
 
     private val encoderThread = Thread({
+        var lastPushMs = 0L
         while (running) {
             var gotFrame = false
             synchronized(lock) {
@@ -52,6 +53,9 @@ class ServerMatPoster(
                     } catch (_: InterruptedException) {
                         if (!running) break
                     }
+                    if (!hasPending && !workMat.empty() && System.currentTimeMillis() - lastPushMs >= 1000L) {
+                        break
+                    }
                 }
                 if (running && hasPending) {
                     pendingMat.copyTo(workMat)
@@ -60,19 +64,31 @@ class ServerMatPoster(
                 }
             }
 
-            if (gotFrame && !workMat.empty()) {
+            val shouldKeepalive = !gotFrame && running && !workMat.empty() &&
+                (System.currentTimeMillis() - lastPushMs >= 1000L)
+
+            if ((gotFrame || shouldKeepalive) && !workMat.empty()) {
                 try {
-                    when (workMat.channels()) {
-                        4 -> {
-                            Imgproc.cvtColor(workMat, bgrMat, Imgproc.COLOR_RGBA2BGR)
-                            cvSource.putFrame(bgrMat)
+                    if (gotFrame) {
+                        when (workMat.channels()) {
+                            4 -> {
+                                Imgproc.cvtColor(workMat, bgrMat, Imgproc.COLOR_RGBA2BGR)
+                                cvSource.putFrame(bgrMat)
+                            }
+                            3 -> cvSource.putFrame(workMat)
+                            else -> {
+                                Imgproc.cvtColor(workMat, bgrMat, Imgproc.COLOR_GRAY2BGR)
+                                cvSource.putFrame(bgrMat)
+                            }
                         }
-                        3 -> cvSource.putFrame(workMat)
-                        else -> {
-                            Imgproc.cvtColor(workMat, bgrMat, Imgproc.COLOR_GRAY2BGR)
+                    } else {
+                        if (workMat.channels() == 3) {
+                            cvSource.putFrame(workMat)
+                        } else if (!bgrMat.empty()) {
                             cvSource.putFrame(bgrMat)
                         }
                     }
+                    lastPushMs = System.currentTimeMillis()
                 } catch (t: Throwable) {
                     logger.warn("Failed to encode/push MJPEG frame", t)
                 }

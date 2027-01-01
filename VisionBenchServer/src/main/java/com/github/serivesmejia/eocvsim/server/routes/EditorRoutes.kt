@@ -11,6 +11,7 @@ import com.github.serivesmejia.eocvsim.server.editor.EcjDiagnosticsRunner
 import com.github.serivesmejia.eocvsim.server.editor.JavaCompletionProvider
 import com.github.serivesmejia.eocvsim.workspace.WorkspaceManager
 import io.javalin.Javalin
+import org.deltacv.eocvsim.plugin.api.WebEditorOpenResult
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.File
@@ -76,9 +77,13 @@ class EditorRoutes(
 
         javalin.get("/api/editor/file") { ctx ->
             val relPath = ctx.queryParam("path")?.trim().orEmpty()
-            val target = resolveEditableFile(relPath) ?: run {
+            val normalized = relPath.replace('\\', '/').trimStart('/')
+            val target = resolveEditableFile(normalized, allowWorkspaceConfig = true) ?: run {
                 ctx.status(400).json(mapOf("error" to "Invalid file path"))
                 return@get
+            }
+            if (normalized == "eocvsim_workspace.json" && !target.exists()) {
+                workspaceManager.ensureWorkspaceConfigFileExists()
             }
             if (!target.exists() || !target.isFile) {
                 ctx.status(404).json(mapOf("error" to "File not found: $relPath"))
@@ -107,7 +112,7 @@ class EditorRoutes(
                 return@put
             }
 
-            val target = resolveEditableFile(relPath) ?: run {
+            val target = resolveEditableFile(relPath, allowWorkspaceConfig = true) ?: run {
                 ctx.status(400).json(mapOf("error" to "Invalid file path"))
                 return@put
             }
@@ -227,13 +232,15 @@ class EditorRoutes(
         }
 
         javalin.get("/api/editor/file-handlers") { ctx ->
-            val handlers = workspaceManager.registeredFileEditors.map { editor ->
-                mapOf(
-                    "id" to editor.id,
-                    "label" to editor.label,
-                    "extensions" to editor.extensions.map { it.trimStart('.').lowercase() }
-                )
-            }
+            val handlers = workspaceManager.registeredFileEditors
+                .filter { it.onOpenWeb != null }
+                .map { editor ->
+                    mapOf(
+                        "id" to editor.id,
+                        "label" to editor.label,
+                        "extensions" to editor.extensions.map { it.trimStart('.').lowercase() }
+                    )
+                }
             ctx.json(mapOf("handlers" to handlers))
         }
 
@@ -249,21 +256,28 @@ class EditorRoutes(
                 ctx.status(404).json(mapOf("error" to "No interactive editor registered for $relPath"))
                 return@post
             }
-            val result = editor.onOpen(relPath)
-            if (!result.success) {
-                ctx.status(500).json(mapOf("error" to (result.message ?: "Failed to open $relPath")))
+            val onOpenWeb = editor.onOpenWeb
+            if (onOpenWeb == null) {
+                ctx.status(501).json(mapOf("error" to "Interactive editor '${editor.label}' does not support web hosting"))
                 return@post
             }
-            ctx.json(
-                mapOf(
-                    "ok" to true,
-                    "id" to editor.id,
-                    "label" to editor.label,
-                    "basePath" to result.openUrl,
-                    "dirty" to (editor.isDirty?.invoke(relPath) ?: false),
-                    "message" to result.message
-                )
-            )
+            when (val result = onOpenWeb(relPath)) {
+                is WebEditorOpenResult.Failed -> {
+                    ctx.status(500).json(mapOf("error" to result.message))
+                }
+                is WebEditorOpenResult.Ready -> {
+                    ctx.json(
+                        mapOf(
+                            "ok" to true,
+                            "id" to editor.id,
+                            "label" to editor.label,
+                            "basePath" to result.basePath,
+                            "dirty" to (editor.isDirty?.invoke(relPath) ?: false),
+                            "message" to result.message
+                        )
+                    )
+                }
+            }
         }
 
         javalin.get("/api/editor/file-handlers/dirty") { ctx ->
@@ -320,9 +334,9 @@ class EditorRoutes(
         }
     }
 
-    private fun resolveEditableFile(relPath: String): File? {
+    private fun resolveEditableFile(relPath: String, allowWorkspaceConfig: Boolean = false): File? {
         val normalized = relPath.replace('\\', '/').trimStart('/')
-        if (normalized == "eocvsim_workspace.json") return null
+        if (!allowWorkspaceConfig && normalized == "eocvsim_workspace.json") return null
         val segments = normalized.split('/')
         if (segments.any { it in IGNORED_DIRS }) return null
         val ext = normalized.substringAfterLast('.', "").lowercase()

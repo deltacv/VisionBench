@@ -62,6 +62,12 @@ class VisionBenchServerCommand : Runnable {
     @CommandLine.Option(names = ["-s", "--source"], description = ["Source of the initial pipeline (CLASSPATH or COMPILED)"])
     var initialPipelineSource: PipelineSource = PipelineSource.CLASSPATH
 
+    @CommandLine.Option(
+        names = ["--dev-plugin"],
+        description = ["Loads a plugin JAR directly in dev mode, overriding installed or embedded copies of the same plugin (repeatable)"]
+    )
+    var devPluginPaths: List<String> = emptyList()
+
     override fun run() {
         val parameters = EOCVSim.Parameters().apply {
             if (workspacePath != null) {
@@ -74,6 +80,12 @@ class VisionBenchServerCommand : Runnable {
             if (initialPipeline != null) {
                 initialPipelineName = initialPipeline
                 initialPipelineSource = this@VisionBenchServerCommand.initialPipelineSource
+            }
+            try {
+                devPlugins = EOCVSim.Parameters.resolveDevPlugins(devPluginPaths)
+            } catch (e: IllegalArgumentException) {
+                System.err.println(e.message)
+                exitProcess(1)
             }
         }
 
