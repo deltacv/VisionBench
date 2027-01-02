@@ -31,8 +31,9 @@ class WorkspaceApiImpl(
 ) : WorkspaceApi(owner) {
 
     companion object {
-        private const val SELF_MUTATION_SUPPRESSION_MS = 800L
-        private const val MUTATION_TTL_MS = 1500L
+        // macOS JDK WatchService polls every ~2s (plus FileWatcher debounce), so keep a >=4s window
+        private const val SELF_MUTATION_SUPPRESSION_MS = 4000L
+        private const val MUTATION_TTL_MS = 5000L
         private val IS_WINDOWS = System.getProperty("os.name", "")
             .lowercase(Locale.ROOT)
             .contains("win")
