@@ -2,9 +2,11 @@ plugins {
     id 'org.jetbrains.kotlin.jvm'
     id 'com.gradleup.shadow'
     id 'org.photonvision.tools.WpilibTools'
+    id "de.undercouch.download" version "5.7.0"
 }
 
 apply from: '../build.common.gradle'
+apply from: '../build.embedded-plugins.gradle'
 
 dependencies {
     api project(':VisionBenchCore')
@@ -32,6 +34,7 @@ shadowJar {
 
     from(sourceSets.main.output)
     from(project(':VisionBenchCore').tasks.named('assembleNativeResourcesMain'))
+    from(sourceSets.embeddedPlugins.output)
 
     manifest {
         attributes(
@@ -47,5 +50,6 @@ tasks.register('runServer', JavaExec) {
     mainClass = 'com.github.serivesmejia.eocvsim.server.ServerMain'
 
     classpath = sourceSets.main.runtimeClasspath +
-            project(':VisionBenchCore').sourceSets.natives.output
+            project(':VisionBenchCore').sourceSets.natives.output +
+            sourceSets.embeddedPlugins.output
 }

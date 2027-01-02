@@ -1,0 +1,75 @@
+def downloadTaskClass = project.plugins.getPlugin("de.undercouch.download")
+        .class.classLoader.loadClass("de.undercouch.gradle.tasks.download.Download")
+
+sourceSets {
+    embeddedPlugins {
+        resources {
+            srcDir(layout.buildDirectory.dir("generated/embeddedPlugins"))
+        }
+    }
+}
+
+def embeddedPluginsDir =
+        layout.buildDirectory.dir("generated/embeddedPlugins/embedded_plugins")
+def rawPaperVisionJar =
+        layout.buildDirectory.file("downloads/VisionGraphPlugin-${paperVisionVersion}-universal.jar")
+
+tasks.register("downloadPaperVisionPlugin", downloadTaskClass) {
+    src paperVisionPluginUrl
+    dest rawPaperVisionJar
+
+    overwrite false
+    onlyIfModified true
+    retries 3
+
+    inputs.property("paperVisionVersion", paperVisionVersion)
+}
+
+tasks.register("filterPaperVisionPluginNatives", Zip) {
+    dependsOn("downloadPaperVisionPlugin")
+
+    def targetPlatform = wpilibNativeName.toString()
+    inputs.property("wpilibNativeName", targetPlatform)
+    inputs.property("paperVisionVersion", paperVisionVersion)
+
+    from(zipTree(rawPaperVisionJar))
+    destinationDirectory.set(embeddedPluginsDir)
+    archiveFileName.set("VisionGraphPlugin-${paperVisionVersion}.jar")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    doFirst {
+        delete fileTree(embeddedPluginsDir.get().asFile) {
+            include "PaperVisionPlugin.jar"
+            include "VisionGraphPlugin-*.jar"
+            exclude "VisionGraphPlugin-${paperVisionVersion}.jar"
+        }
+    }
+
+    def allowedExt = targetPlatform.startsWith("win") ? ["dll"]
+            : targetPlatform.startsWith("linux") ? ["so"]
+            : (targetPlatform.startsWith("mac") || targetPlatform.startsWith("osx")) ? ["dylib", "jnilib"]
+            : null
+    def isArm64 = targetPlatform.contains("arm64") || targetPlatform.contains("aarch64")
+
+    exclude { FileTreeElement el ->
+        if (el.isDirectory()) return false
+        def p = el.path.toLowerCase(Locale.ROOT)
+        def m = (p =~ /\.(dll|so|dylib|jnilib)$/)
+        if (!m.find()) return false
+
+        def ext = m.group(1)
+        if (allowedExt != null && !(ext in allowedExt)) {
+            return true
+        }
+
+        if (isArm64) {
+            return p.contains("/x64/") || p.contains("-amd64") || p.contains("_amd64") || p.contains("x86_64")
+        } else {
+            return p.contains("/arm64/") || p.contains("/aarch64/") || p.contains("-arm64") || p.contains("_arm64")
+        }
+    }
+}
+
+tasks.named("processEmbeddedPluginsResources") {
+    dependsOn("filterPaperVisionPluginNatives")
+}
