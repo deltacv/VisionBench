@@ -29,3 +29,15 @@ In short: the app is organized around a lifecycle-driven runtime, a pipeline exe
 ## Webapp UI Guidelines
 
 - Avoid "AI slop" micro-cards and decorative status badges/pills (e.g. wrapping `● Live` or every single metric/label in its own `rounded-lg border bg-zinc-950` box). Keep status indicators, metrics, and secondary labels clean and inline instead of boxing every item into separate bordered cards.
+
+## Commit Message Standard
+
+Follow **Conventional Commits** for all commits, strictly in English:
+
+- **Format**: `<type>(<optional-scope>): <short imperative summary>` (or `<type>: <short imperative summary>`).
+- **Allowed types**: `feat`, `fix`, `build`, `ci`, `refactor`, `perf`, `docs`, `test`, `chore`, `style`.
+- **Rules**:
+  - Always start with `<type>:` — never omit the prefix (e.g., `ci: disable Gradle daemon...`, not `Disable Gradle daemon...`).
+  - Use lowercase for `<type>`, optional `<scope>`, and the start of `<summary>` (except proper nouns/acronyms such as `Skiko`, `Swing`, `Gradle`, `IPC`).
+  - Use imperative mood (`add`, `fix`, `disable`, `remove`, not `added`/`fixing`).
+  - Keep the subject line concise (aim for <= 72 characters) and scoped to a single logical change; put extra details in the commit body.
