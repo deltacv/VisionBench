@@ -55,23 +55,29 @@ The render hook is a key concept here. `Visualizer` wires an OpenCv viewport `Re
 
 ## Sidebar and source controls
 
-The app’s UI is built as a collection of stateful panels. The sidebar contains tabs for:
+The sidebar (`SidebarPanel`) organizes controls into tabs (`Pipeline`, `OpMode`, and plugin-attached tabs) topped by `ProjectHeaderBar`, which provides quick project switching, creation, and workspace actions.
 
-- pipeline selection
-- opmode selection
-- other control workflows that may be attached by plugins
+Inside `SidebarPipelineTabPanel`, the **Pipelines** (`PipelineSelectorPanel`) and **Sources** (`SourceSelectorPanel`) sections use a mutually exclusive collapsible accordion (`CollapsibleSelectorSupport.kt`):
 
-The visualizer creates and holds references to these panel objects:
+- Both start **collapsed**, showing a single compact row with the active item’s icon, name, and a down chevron—leaving vertical space for `TelemetryPanel`.
+- Expanding one automatically collapses the other. The expanded box reveals a live search field pre-filled (and selected) with the active name, filtering as soon as the user types and collapsing on `Escape`.
+- **Header action pills**: `PipelineSelectorPanel` places compact `Pause`/`Resume` (fixed to the wider of the two labels so the header never shifts) and `Record` toggles in its header row alongside any contextual pipeline action button; `SourceSelectorPanel` places `Delete` and `Create` in its header row, with item counts shown on both (`Pipelines (N)` and `Sources (N)`).
+- **Name disambiguation**: when multiple pipelines share the same `simpleName`, `PipelineNameDisambiguator` prepends the minimal distinguishing package/path suffix (compacted if long) so the pipeline name always stays visible, while hovering shows the full class name in a tooltip.
+- **Control lock banner**: when a plugin or watchdog holds a `PipelineControlInfo` lease, `PipelineSelectorPanel` collapses, locks expansion, and displays an amber `Locked by …` banner with an `Unlock` button if `canRelease` is true.
 
-- `sidebarPanel`
-- `sidebarPipelineTabPanel`
-- `sidebarOpModeTabPanel`
-- `pipelineSelectorPanel`
-- `sourceSelectorPanel`
-- `opModeSelectorPanel`
+The visualizer also holds references to:
+
+- `sidebarPanel`, `sidebarPipelineTabPanel`, `sidebarOpModeTabPanel`
+- `pipelineSelectorPanel`, `sourceSelectorPanel`, `opModeSelectorPanel`
 - `tunerCollapsible`
 
-This is the central user control surface of the app. It lets the user switch between sources and pipelines while watching the model run in real time.
+## Embedded canvas editor tabs
+
+`Visualizer` hosts a `mainTabbedPane` so workspace files with a registered `WorkspaceFileEditorDescriptor.onOpenCanvas` (such as `.paperproj` VisionGraph graphs) open directly as closable tabs alongside the main viewport:
+
+- `openWorkspaceFileEditor(relativePath)` opens the tab immediately with `InitializingIndicatorPanel` (showing the animated `0 o o` / `Initializing` indicator after an 800 ms delay) while `onOpenCanvas` runs on a background thread—keeping the Swing EDT responsive during cold daemon startup.
+- Once `CanvasEditorOpenResult.Ready(renderer)` returns, `SkikoCanvasTabPanel` (`SkiaLayer` + `SkikoCanvasRenderer`) replaces the indicator and receives pointer, keyboard, wheel, and DPI-scaled resize events.
+- Switching away or closing an editor tab checks `editor.isDirty` and prompts to save or discard changes before calling `onClose` and disposing the `SkiaLayer`.
 
 ## Dialogs and modal windows
 
@@ -103,7 +109,7 @@ This makes the UI feel like a live control surface rather than a static window. 
 
 ## Theme and lifecycle integration
 
-The visualizer is also theme-aware. It installs the configured UI theme at initialization time and adapts the viewport’s dark mode state accordingly. It also manages frame title updates, maximize state, taskbar icon behavior, and the close action depending on lifecycle signals.
+The visualizer is theme-aware and supports live OS theme synchronization via `OsThemeDetector`. It installs the configured UI theme at initialization time and updates the viewport’s dark mode state accordingly. It also manages frame title updates, maximize state, taskbar icon behavior, and clean teardown depending on lifecycle signals.
 
 This keeps the desktop experience polished while still leaving the low-level rendering and runtime logic in the correct architectural layers.
 

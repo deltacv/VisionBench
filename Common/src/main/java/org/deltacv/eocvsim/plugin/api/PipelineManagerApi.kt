@@ -100,6 +100,12 @@ abstract class PipelineManagerApi(owner: EOCVSimPlugin) : Api(owner) {
     /** Fired when pipeline execution resumes after being paused. */
     abstract val onResumeHook: HookApi
 
+    /** Fired when the active pipeline throws an exception during init or frame processing. */
+    abstract val onPipelineExceptionHook: HookApi
+
+    /** Most recent pipeline exception captured by the runtime, if any. */
+    abstract val latestPipelineException: PipelineExceptionInfo?
+
     /** All registered pipelines in execution order. */
     abstract val pipelines: List<PipelineData>
 
@@ -277,6 +283,7 @@ abstract class PipelineManagerApi(owner: EOCVSimPlugin) : Api(owner) {
         reason: String,
         label: String? = null,
         ttlMs: Long = 5000L,
+        suppressOutputPrompts: Boolean = true,
         onReleaseRequested: (() -> Unit)? = null
     ): PipelineControlHandle
 
@@ -297,10 +304,28 @@ abstract class PipelineManagerApi(owner: EOCVSimPlugin) : Api(owner) {
         val canRelease: Boolean
     )
 
+    enum class PipelineExceptionPhase {
+        INIT,
+        PROCESS_FRAME
+    }
+
+    data class PipelineExceptionInfo(
+        val pipeline: PipelineData,
+        val throwable: Throwable,
+        val message: String,
+        val phase: PipelineExceptionPhase
+    )
+
     interface PipelineControlHandle : AutoCloseable {
         val isActive: Boolean
         fun renew()
         fun release()
+        fun onPipelineException(listener: (PipelineExceptionInfo) -> Unit)
+        fun onPipelineTimeout(listener: () -> Unit)
+        fun onPipelineChange(listener: () -> Unit)
+        fun onPipelinePause(listener: () -> Unit)
+        fun onPipelineResume(listener: () -> Unit)
+        fun onControlLost(listener: () -> Unit)
         override fun close() = release()
     }
 

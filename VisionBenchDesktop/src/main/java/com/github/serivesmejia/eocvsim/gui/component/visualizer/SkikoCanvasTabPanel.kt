@@ -164,6 +164,20 @@ class SkikoCanvasTabPanel(
             }
         })
 
+        addComponentListener(object : ComponentAdapter() {
+            override fun componentShown(e: ComponentEvent) {
+                if (disposed || skiaLayer.width <= 0 || skiaLayer.height <= 0) return
+                val lw = skiaLayer.width
+                val lh = skiaLayer.height
+                val dpi = skiaLayer.contentScale
+                lastLogicalWidth = lw
+                lastLogicalHeight = lh
+                lastDpi = dpi
+                renderer.onResize(lw, lh, dpi)
+                requestRepaint()
+            }
+        })
+
         add(skiaLayer, BorderLayout.CENTER)
         renderer.onAttach(this)
     }

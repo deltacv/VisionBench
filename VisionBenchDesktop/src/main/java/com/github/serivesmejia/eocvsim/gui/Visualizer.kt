@@ -21,7 +21,9 @@ import com.github.serivesmejia.eocvsim.gui.component.tuner.TunableFieldPanel
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.InputSourceDropTarget
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.ProjectHeaderBar
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.SidebarPanel
+import com.github.serivesmejia.eocvsim.gui.component.visualizer.InitializingIndicatorPanel
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.SkikoCanvasTabPanel
+import com.github.serivesmejia.eocvsim.gui.dialog.Output
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.TopMenuBar
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.opmode.OpModeSelectorPanel
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.opmode.SidebarOpModeTabPanel
@@ -145,6 +147,8 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
     private var activeEditorPath: String? = null
     private var activeEditorDescriptor: WorkspaceFileEditorDescriptor? = null
     private var activeEditorPanel: SkikoCanvasTabPanel? = null
+    private var activeEditorHostPanel: JPanel? = null
+    private var activeEditorOpenToken = 0L
     private var suppressTabChangePrompt = false
 
     private var title = "VisionBench v" + BuildInfo.STANDARD_VERSION_STRING
@@ -289,6 +293,7 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
                 }
             } else if (idx == 1) {
                 runCatching { viewport.deactivate() }
+                activeEditorPanel?.requestRepaint()
                 activeEditorPanel?.requestEditorFocus()
             }
         }
@@ -411,6 +416,8 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         val normalized = relativePath.trim().replace('\\', '/').trimStart('/')
         if (normalized.isEmpty()) return
 
+        Output.closeIfOpen(onlyAutoOpened = true)
+
         val runOnEdt = Runnable {
             if (activeEditorPath == normalized && mainTabbedPane.tabCount > 1) {
                 mainTabbedPane.selectedIndex = 1
@@ -434,38 +441,95 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
                 return@Runnable
             }
 
-            when (val result = onOpenCanvas(normalized)) {
-                is CanvasEditorOpenResult.Failed -> {
-                    JOptionPane.showMessageDialog(
-                        frame,
-                        result.message,
-                        editor.label,
-                        JOptionPane.ERROR_MESSAGE
-                    )
-                }
-                is CanvasEditorOpenResult.Ready -> {
-                    val panel = SkikoCanvasTabPanel(
-                        renderer = result.renderer,
-                        onCloseRequested = { confirmAndCloseActiveEditor() }
-                    )
-                    activeEditorPath = normalized
-                    activeEditorDescriptor = editor
-                    activeEditorPanel = panel
+            val requestToken = ++activeEditorOpenToken
+            val indicator = InitializingIndicatorPanel()
+            val hostPanel = JPanel(BorderLayout()).apply {
+                background = Color(0x14, 0x14, 0x17)
+                add(indicator, BorderLayout.CENTER)
+            }
 
-                    val fileName = normalized.substringAfterLast('/')
-                    suppressTabChangePrompt = true
-                    try {
-                        mainTabbedPane.addTab(fileName, panel)
-                        val tabIdx = mainTabbedPane.tabCount - 1
-                        mainTabbedPane.setTabComponentAt(tabIdx, createClosableTabHeader(fileName, normalized))
-                        mainTabbedPane.selectedIndex = tabIdx
-                    } finally {
-                        suppressTabChangePrompt = false
+            activeEditorPath = normalized
+            activeEditorDescriptor = editor
+            activeEditorPanel = null
+            activeEditorHostPanel = hostPanel
+
+            val fileName = normalized.substringAfterLast('/')
+            suppressTabChangePrompt = true
+            try {
+                mainTabbedPane.addTab(fileName, hostPanel)
+                val tabIdx = mainTabbedPane.tabCount - 1
+                mainTabbedPane.setTabComponentAt(tabIdx, createClosableTabHeader(fileName))
+                mainTabbedPane.setToolTipTextAt(tabIdx, normalized)
+                mainTabbedPane.selectedIndex = tabIdx
+            } finally {
+                suppressTabChangePrompt = false
+            }
+
+            runCatching { viewport.deactivate() }
+
+            Thread({
+                val result = runCatching { onOpenCanvas(normalized) }.getOrElse { err ->
+                    CanvasEditorOpenResult.Failed(err.message ?: "Failed to open editor.")
+                }
+
+                SwingUtilities.invokeLater {
+                    if (requestToken != activeEditorOpenToken ||
+                        activeEditorPath != normalized ||
+                        activeEditorHostPanel !== hostPanel
+                    ) {
+                        indicator.stop()
+                        if (result is CanvasEditorOpenResult.Ready) {
+                            runCatching { result.renderer.onDetach() }
+                        }
+                        return@invokeLater
                     }
 
-                    runCatching { viewport.deactivate() }
-                    panel.requestEditorFocus()
+                    indicator.stop()
+                    when (result) {
+                        is CanvasEditorOpenResult.Failed -> {
+                            activeEditorPath = null
+                            activeEditorDescriptor = null
+                            activeEditorPanel = null
+                            activeEditorHostPanel = null
+
+                            suppressTabChangePrompt = true
+                            try {
+                                if (mainTabbedPane.tabCount > 1) {
+                                    mainTabbedPane.removeTabAt(1)
+                                }
+                                mainTabbedPane.selectedIndex = 0
+                            } finally {
+                                suppressTabChangePrompt = false
+                            }
+
+                            if (pipelineManager.currentUnwrappedPipeline !is OpMode && pipelineManager.currentPipeline != null) {
+                                runCatching { viewport.activate() }
+                            }
+
+                            JOptionPane.showMessageDialog(
+                                frame,
+                                result.message,
+                                editor.label,
+                                JOptionPane.ERROR_MESSAGE
+                            )
+                        }
+                        is CanvasEditorOpenResult.Ready -> {
+                            val panel = SkikoCanvasTabPanel(
+                                renderer = result.renderer,
+                                onCloseRequested = { confirmAndCloseActiveEditor() }
+                            )
+                            activeEditorPanel = panel
+                            hostPanel.removeAll()
+                            hostPanel.add(panel, BorderLayout.CENTER)
+                            hostPanel.revalidate()
+                            hostPanel.repaint()
+                            panel.requestEditorFocus()
+                        }
+                    }
                 }
+            }, "CanvasEditor-Open").apply {
+                isDaemon = true
+                start()
             }
         }
 
@@ -476,14 +540,22 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         }
     }
 
-    private fun createClosableTabHeader(title: String, fullPath: String): JPanel {
+    private fun createClosableTabHeader(title: String): JPanel {
         val header = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
             isOpaque = false
-            toolTipText = fullPath
+        }
+        val selectTabOnClick = object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) {
+                val idx = mainTabbedPane.indexOfTabComponent(header)
+                if (idx >= 0 && mainTabbedPane.selectedIndex != idx) {
+                    mainTabbedPane.selectedIndex = idx
+                }
+            }
         }
         val label = JLabel(title).apply {
-            toolTipText = fullPath
+            addMouseListener(selectTabOnClick)
         }
+        header.addMouseListener(selectTabOnClick)
         val closeBtn = JButton("×").apply {
             isFocusable = false
             isContentAreaFilled = false
@@ -557,9 +629,11 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
         val editor = activeEditorDescriptor
         val panel = activeEditorPanel
 
+        activeEditorOpenToken++
         activeEditorPath = null
         activeEditorDescriptor = null
         activeEditorPanel = null
+        activeEditorHostPanel = null
 
         suppressTabChangePrompt = true
         try {
@@ -665,8 +739,16 @@ class Visualizer : OrchestrableSubsystemBase(), KoinComponent {
             )
         }
 
+        pipelineManager.onPipelineControlChange {
+            if (pipelineManager.activeControlInfo != null) {
+                Output.closeIfOpen(onlyAutoOpened = true)
+            }
+        }
+
         pipelineManager.onPipelineOutputRequested {
-            dialogFactory.createPipelineOutput()
+            if (activeEditorPath == null && pipelineManager.activeControlInfo == null) {
+                dialogFactory.createPipelineOutput()
+            }
         }
 
         pipelineManager.onPipelineIndexSelected {

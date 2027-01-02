@@ -36,6 +36,16 @@ class Output @JvmOverloads constructor(
 
         var latestIndex = 0
             private set
+
+        private var activeInstance: Output? = null
+
+        fun closeIfOpen(onlyAutoOpened: Boolean = true) {
+            val inst = activeInstance ?: return
+            if (onlyAutoOpened && inst.wasManuallyOpened) return
+            SwingUtilities.invokeLater {
+                activeInstance?.let { if (!onlyAutoOpened || !it.wasManuallyOpened) it.close() }
+            }
+        }
     }
 
     private val output = JDialog(visualizer.frame)
@@ -54,6 +64,7 @@ class Output @JvmOverloads constructor(
 
     init {
         isAlreadyOpened = true
+        activeInstance = this
 
         output.isModal = true
         output.title = "Output"
@@ -197,6 +208,7 @@ class Output @JvmOverloads constructor(
     }
 
     fun close() {
+        activeInstance = null
         output.isVisible = false
         isAlreadyOpened = false
         latestIndex = tabbedPane.selectedIndex

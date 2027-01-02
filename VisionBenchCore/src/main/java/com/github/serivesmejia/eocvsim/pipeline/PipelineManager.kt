@@ -36,6 +36,7 @@ import org.deltacv.eocvsim.virtualreflect.VirtualReflection
 import org.deltacv.eocvsim.virtualreflect.jvm.JvmVirtualReflection
 import kotlinx.coroutines.*
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.robotcore.internal.opmode.EOCVSimTelemetryImpl
 import org.firstinspires.ftc.vision.VisionProcessor
@@ -103,7 +104,14 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     val onResume = EventHandler("OnPipelineResume")
 
     @JvmField
+    val onPipelineException = EventHandler("OnPipelineException")
+
+    @JvmField
     val onPipelineControlChange = EventHandler("OnPipelineControlChange")
+
+    @Volatile
+    var latestPipelineException: PipelineManagerApi.PipelineExceptionInfo? = null
+        private set
 
     private data class ControlLease(
         val ownerNamespace: String,
@@ -111,9 +119,25 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
         val reason: String,
         val ttlMs: Long,
         val token: String,
+        val suppressOutputPrompts: Boolean,
         @Volatile var lastRenewedMs: Long,
-        val onReleaseRequested: (() -> Unit)?
-    )
+        val onReleaseRequested: (() -> Unit)?,
+        val exceptionListeners: CopyOnWriteArrayList<(PipelineManagerApi.PipelineExceptionInfo) -> Unit> = CopyOnWriteArrayList(),
+        val timeoutListeners: CopyOnWriteArrayList<() -> Unit> = CopyOnWriteArrayList(),
+        val changeListeners: CopyOnWriteArrayList<() -> Unit> = CopyOnWriteArrayList(),
+        val pauseListeners: CopyOnWriteArrayList<() -> Unit> = CopyOnWriteArrayList(),
+        val resumeListeners: CopyOnWriteArrayList<() -> Unit> = CopyOnWriteArrayList(),
+        val controlLostListeners: CopyOnWriteArrayList<() -> Unit> = CopyOnWriteArrayList()
+    ) {
+        fun clearAllListeners() {
+            exceptionListeners.clear()
+            timeoutListeners.clear()
+            changeListeners.clear()
+            pauseListeners.clear()
+            resumeListeners.clear()
+            controlLostListeners.clear()
+        }
+    }
 
     private val controlLock = Any()
 
@@ -152,6 +176,8 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
                 expired.ownerNamespace,
                 expired.ttlMs
             )
+            expired.controlLostListeners.forEach { cb -> runCatching { cb() } }
+            expired.clearAllListeners()
             onPipelineControlChange.run()
         }
     }
@@ -161,24 +187,31 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
         ownerLabel: String,
         reason: String,
         ttlMs: Long = 5000L,
+        suppressOutputPrompts: Boolean = true,
         onReleaseRequested: (() -> Unit)? = null
     ): PipelineManagerApi.PipelineControlHandle {
         val effectiveTtl = ttlMs.coerceAtLeast(500L)
         val token = java.util.UUID.randomUUID().toString()
-        val prevCallback: (() -> Unit)? = synchronized(controlLock) {
+        val lease = ControlLease(
+            ownerNamespace = ownerNamespace,
+            ownerLabel = ownerLabel,
+            reason = reason,
+            ttlMs = effectiveTtl,
+            token = token,
+            suppressOutputPrompts = suppressOutputPrompts,
+            lastRenewedMs = System.currentTimeMillis(),
+            onReleaseRequested = onReleaseRequested
+        )
+        val preempted: ControlLease? = synchronized(controlLock) {
             val prev = activeControlLease
-            activeControlLease = ControlLease(
-                ownerNamespace = ownerNamespace,
-                ownerLabel = ownerLabel,
-                reason = reason,
-                ttlMs = effectiveTtl,
-                token = token,
-                lastRenewedMs = System.currentTimeMillis(),
-                onReleaseRequested = onReleaseRequested
-            )
-            if (prev != null && prev.ownerNamespace != ownerNamespace) prev.onReleaseRequested else null
+            activeControlLease = lease
+            if (prev != null && prev.ownerNamespace != ownerNamespace) prev else null
         }
-        prevCallback?.let { runCatching { it.invoke() } }
+        if (preempted != null) {
+            preempted.onReleaseRequested?.let { cb -> runCatching { cb() } }
+            preempted.controlLostListeners.forEach { cb -> runCatching { cb() } }
+            preempted.clearAllListeners()
+        }
         onPipelineControlChange.run()
 
         return object : PipelineManagerApi.PipelineControlHandle {
@@ -190,9 +223,9 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
 
             override fun renew() {
                 synchronized(controlLock) {
-                    val lease = activeControlLease
-                    if (lease != null && lease.token == token) {
-                        lease.lastRenewedMs = System.currentTimeMillis()
+                    val current = activeControlLease
+                    if (current != null && current.token == token) {
+                        current.lastRenewedMs = System.currentTimeMillis()
                     }
                 }
             }
@@ -207,8 +240,33 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
                     }
                 }
                 if (released) {
+                    lease.clearAllListeners()
                     onPipelineControlChange.run()
                 }
+            }
+
+            override fun onPipelineException(listener: (PipelineManagerApi.PipelineExceptionInfo) -> Unit) {
+                if (isActive) lease.exceptionListeners.add(listener)
+            }
+
+            override fun onPipelineTimeout(listener: () -> Unit) {
+                if (isActive) lease.timeoutListeners.add(listener)
+            }
+
+            override fun onPipelineChange(listener: () -> Unit) {
+                if (isActive) lease.changeListeners.add(listener)
+            }
+
+            override fun onPipelinePause(listener: () -> Unit) {
+                if (isActive) lease.pauseListeners.add(listener)
+            }
+
+            override fun onPipelineResume(listener: () -> Unit) {
+                if (isActive) lease.resumeListeners.add(listener)
+            }
+
+            override fun onControlLost(listener: () -> Unit) {
+                if (isActive) lease.controlLostListeners.add(listener)
             }
         }
     }
@@ -227,6 +285,7 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
                 }
             }
         }
+        lease.clearAllListeners()
         return true
     }
 
@@ -244,7 +303,7 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     var lastPipelineAction = "processFrame"
         private set
 
-    val pipelines = ArrayList<PipelineData>()
+    val pipelines = CopyOnWriteArrayList<PipelineData>()
 
     @Volatile
     var currentPipeline: VisionBenchPipeline? = null
@@ -361,8 +420,9 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
 
         pipelineExceptionTracker.onNewPipelineException {
             val telemetry = currentTelemetry
+            val suppressPrompts = activeControlInfo != null && activeControlLease?.suppressOutputPrompts == true
 
-            if (openedPipelineOutputCount <= 3) {
+            if (!suppressPrompts && openedPipelineOutputCount <= 3) {
                 onPipelineOutputRequested.run()
                 openedPipelineOutputCount++
             }
@@ -399,6 +459,28 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
                 for (pipelineHandler in pipelineHandlers) {
                     pipelineHandler.onChange(previousPipeline, currentPipeline!!, currentTelemetry!!)
                 }
+            }
+
+            if (activeControlInfo != null) {
+                activeControlLease?.changeListeners?.forEach { cb -> runCatching { cb() } }
+            }
+        }
+
+        onPipelineTimeout {
+            if (activeControlInfo != null) {
+                activeControlLease?.timeoutListeners?.forEach { cb -> runCatching { cb() } }
+            }
+        }
+
+        onPause {
+            if (activeControlInfo != null) {
+                activeControlLease?.pauseListeners?.forEach { cb -> runCatching { cb() } }
+            }
+        }
+
+        onResume {
+            if (activeControlInfo != null) {
+                activeControlLease?.resumeListeners?.forEach { cb -> runCatching { cb() } }
             }
         }
 
@@ -552,17 +634,26 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
                 updateExceptionTracker()
             } catch (ex: Exception) { //handling exceptions from pipelines
                 if (!hasInitCurrentPipeline) {
+                    notifyPipelineException(
+                        currentPipelineData,
+                        ex,
+                        PipelineManagerApi.PipelineExceptionPhase.INIT
+                    )
                     pipelineExceptionTracker.addMessage("Error while initializing requested pipeline, \"$currentPipelineName\". Falling back to default.")
                     pipelineExceptionTracker.addMessage(
                         StrUtil.fromException(ex).trim()
                     )
 
-                    changePipeline(0)
-
                     logger.error(
                         "Error while initializing requested pipeline, $currentPipelineName. Falling back to default.",
                         ex
                     )
+
+                    if (activeControlInfo != null) {
+                        requestSetPaused(true)
+                    } else {
+                        changePipeline(0)
+                    }
                 } else {
                     updateExceptionTracker(ex)
                 }
@@ -588,12 +679,19 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
         } catch (_: TimeoutCancellationException) {
             // Drop reference to pipelineInputMat so the still-running timed-out job cannot race with the next frame
             pipelineInputMat = null
-            //oops, pipeline ran out of time! we'll fall back
-            //to default pipeline to avoid further issues.
-            requestForceChangePipeline(0)
+            if (activeControlInfo != null) {
+                requestSetPaused(true)
+            } else {
+                //oops, pipeline ran out of time! we'll fall back
+                //to default pipeline to avoid further issues.
+                requestForceChangePipeline(0)
+            }
             //also call the event listeners in case
             //someone wants to do something here
             onPipelineTimeout.run()
+            if (activeControlInfo != null) {
+                activeControlLease?.timeoutListeners?.forEach { cb -> runCatching { cb() } }
+            }
 
             logger.warn("User pipeline $currentPipelineName took too long to $lastPipelineAction (more than $timeout ms), falling back to DefaultPipeline.")
         } finally {
@@ -605,9 +703,36 @@ class PipelineManager : OrchestrableSubsystemBase(), KoinComponent {
     }
 
     private fun updateExceptionTracker(ex: Throwable? = null) {
-        pipelineExceptionTracker.update(
-            currentPipelineData ?: return, ex
+        val data = currentPipelineData ?: return
+        if (ex != null) {
+            notifyPipelineException(data, ex, PipelineManagerApi.PipelineExceptionPhase.PROCESS_FRAME)
+        }
+        pipelineExceptionTracker.update(data, ex)
+    }
+
+    private fun notifyPipelineException(
+        data: PipelineData?,
+        ex: Throwable,
+        phase: PipelineManagerApi.PipelineExceptionPhase
+    ) {
+        val pipelineData = data ?: return
+        val apiSource = when (pipelineData.source) {
+            PipelineSource.CLASSPATH -> PipelineManagerApi.PipelineSource.CLASSPATH
+            PipelineSource.COMPILED_ON_RUNTIME -> PipelineManagerApi.PipelineSource.RUNTIME
+            PipelineSource.ANONYMOUS -> PipelineManagerApi.PipelineSource.ANONYMOUS
+            PipelineSource.PLUGIN -> PipelineManagerApi.PipelineSource.PLUGIN
+        }
+        val info = PipelineManagerApi.PipelineExceptionInfo(
+            pipeline = PipelineManagerApi.PipelineData(apiSource, pipelineData.clazz, pipelineData.hidden),
+            throwable = ex,
+            message = StrUtil.fromException(ex).trim(),
+            phase = phase
         )
+        latestPipelineException = info
+        onPipelineException.run()
+        if (activeControlInfo != null) {
+            activeControlLease?.exceptionListeners?.forEach { cb -> runCatching { cb(info) } }
+        }
     }
 
     fun callViewportTapped() = currentPipeline?.let { pipeline -> //run only if our pipeline is not null

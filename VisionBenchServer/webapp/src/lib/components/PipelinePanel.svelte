@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ApiIcon from './ApiIcon.svelte';
+	import { computePipelinePrefixes } from '../pipelineDisambiguation';
 	import type {
 		PipelineControlInfo,
 		PipelineInfo,
@@ -64,6 +65,8 @@
 		pipelines.find((p) => p.index === activePipelineIndex) ?? null
 	);
 
+	const pipelinePrefixes = $derived(computePipelinePrefixes(pipelines));
+
 	const normalizedSources = $derived.by(() => {
 		const byName = new Map(sourceItems.map((item) => [item.name, item]));
 		return sources.map((name) => byName.get(name) ?? { name, type: '', isDefault: false });
@@ -93,7 +96,10 @@
 		const q = pipelineFilter.trim().toLowerCase();
 		if (!q) return pipelines;
 		return pipelines.filter(
-			(p) => p.name.toLowerCase().includes(q) || p.source.toLowerCase().includes(q)
+			(p) =>
+				p.name.toLowerCase().includes(q) ||
+				p.fullName.toLowerCase().includes(q) ||
+				p.source.toLowerCase().includes(q)
 		);
 	});
 
@@ -196,7 +202,7 @@
 <div class="flex flex-col gap-1.5">
 	<div class="flex items-center justify-between">
 		<span class="text-xs font-medium uppercase tracking-wider text-zinc-400">
-			Input Source
+			Input Source ({sources.length})
 		</span>
 		<div class="flex items-center gap-1.5">
 			{#if activeSourceItem && !activeSourceItem.isDefault}
@@ -438,6 +444,7 @@
 				<div class="overflow-y-auto max-h-[42vh] divide-y divide-zinc-800/50">
 					{#each filteredPipelines as p (p.index)}
 						{@const isActive = p.index === activePipelineIndex}
+						{@const prefix = pipelinePrefixes.get(p.index) ?? ''}
 						<div
 							class="group w-full transition flex items-center justify-between gap-2 px-3 py-1.5 {isActive
 								? 'bg-sky-500/12 text-white'
@@ -445,6 +452,7 @@
 						>
 							<button
 								type="button"
+								title={p.action?.tooltip ? `${p.fullName} — ${p.action.tooltip}` : p.fullName}
 								onclick={() => {
 									onSelectPipeline(p.index);
 									pipelineFilter = p.name;
@@ -455,8 +463,13 @@
 								<span class="shrink-0 {sourceKindClass(p)}" title={pipelineSourceTitle(p)}>
 									<ApiIcon name={pipelineSourceIcon(p)} />
 								</span>
-								<span class="text-xs font-medium truncate {isActive ? 'text-sky-200' : ''}">
-									{p.name}
+								<span class="min-w-0 flex-1 flex items-baseline">
+									{#if prefix}
+										<span class="text-xs text-zinc-500 truncate min-w-0">{prefix}</span>
+									{/if}
+									<span class="text-xs font-medium shrink-0 max-w-[80%] truncate {isActive ? 'text-sky-200' : ''}">
+										{p.name}
+									</span>
 								</span>
 							</button>
 							{#if p.action}
@@ -489,10 +502,12 @@
 				</div>
 			</div>
 		{:else}
+			{@const activePrefix = activePipeline ? (pipelinePrefixes.get(activePipeline.index) ?? '') : ''}
 			<div class="flex items-center justify-between gap-2 px-3 py-2 {pipelineControl ? '' : 'hover:bg-zinc-900/80'} transition">
 				<button
 					type="button"
 					disabled={Boolean(pipelineControl)}
+					title={activePipeline?.fullName ?? undefined}
 					onclick={() => toggleSection('pipeline')}
 					aria-expanded="false"
 					class="flex-1 min-w-0 flex items-center gap-2 text-left {pipelineControl ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}"
@@ -502,8 +517,13 @@
 							<ApiIcon name={pipelineSourceIcon(activePipeline)} />
 						</span>
 					{/if}
-					<span class="text-sm font-medium text-zinc-100 truncate">
-						{activePipeline?.name ?? (pipelineControl ? (activePipelineName || pipelineControl.reason) : 'No pipeline selected')}
+					<span class="min-w-0 flex-1 flex items-baseline">
+						{#if activePrefix}
+							<span class="text-xs text-zinc-500 truncate min-w-0">{activePrefix}</span>
+						{/if}
+						<span class="text-sm font-medium text-zinc-100 shrink-0 max-w-[80%] truncate">
+							{activePipeline?.name ?? (pipelineControl ? (activePipelineName || pipelineControl.reason) : 'No pipeline selected')}
+						</span>
 					</span>
 				</button>
 

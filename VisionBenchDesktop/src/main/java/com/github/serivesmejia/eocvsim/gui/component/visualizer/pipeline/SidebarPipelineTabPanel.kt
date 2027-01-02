@@ -26,44 +26,78 @@ class SidebarPipelineTabPanel : SidebarPanel.TabJPanel(), KoinComponent {
 
     val telemetryPanel = TelemetryPanel()
 
+    private val gbl = GridBagLayout()
+
+    private val pipelineConstraints = GridBagConstraints().apply {
+        gridx = 0
+        gridy = 0
+        weightx = 1.0
+        weighty = 0.0
+        fill = GridBagConstraints.HORIZONTAL
+        insets = Insets(10, 14, 6, 14)
+    }
+
+    private val sourceConstraints = GridBagConstraints().apply {
+        gridx = 0
+        gridy = 1
+        weightx = 1.0
+        weighty = 0.0
+        fill = GridBagConstraints.HORIZONTAL
+        insets = Insets(6, 14, 6, 14)
+    }
+
+    private val telemetryConstraints = GridBagConstraints().apply {
+        gridx = 0
+        gridy = 2
+        weightx = 1.0
+        weighty = 1.0
+        fill = GridBagConstraints.BOTH
+        insets = Insets(6, 14, 10, 14)
+    }
+
     init {
         font = font.deriveFont(Font.PLAIN, 14f)
 
         /* Pipeline Tab */
-        layout = GridBagLayout()
+        layout = gbl
 
-        add(pipelineSelectorPanel, GridBagConstraints().apply {
-            gridx = 0
-            gridy = 0
+        add(pipelineSelectorPanel, pipelineConstraints)
+        add(sourceSelectorPanel, sourceConstraints)
+        add(telemetryPanel, telemetryConstraints)
 
-            weightx = 1.0
-            weighty = 1.0
-            fill = GridBagConstraints.BOTH
+        pipelineSelectorPanel.onExpandedChange = { expanded ->
+            if (expanded && sourceSelectorPanel.isExpanded) {
+                sourceSelectorPanel.isExpanded = false
+            }
+            updateSectionWeights()
+        }
 
-            insets = Insets(10, 14, 6, 14)
-        })
+        sourceSelectorPanel.onExpandedChange = { expanded ->
+            if (expanded && pipelineSelectorPanel.isExpanded) {
+                pipelineSelectorPanel.isExpanded = false
+            }
+            updateSectionWeights()
+        }
+    }
 
-        add(sourceSelectorPanel, GridBagConstraints().apply {
-            gridx = 0
-            gridy = 1
+    private fun updateSectionWeights() {
+        val pipelineOpen = pipelineSelectorPanel.isExpanded
+        val sourceOpen = sourceSelectorPanel.isExpanded
 
-            weightx = 1.0
-            weighty = 1.0
-            fill = GridBagConstraints.BOTH
+        pipelineConstraints.weighty = if (pipelineOpen) 1.0 else 0.0
+        pipelineConstraints.fill = if (pipelineOpen) GridBagConstraints.BOTH else GridBagConstraints.HORIZONTAL
 
-            insets = Insets(6, 14, 6, 14)
-        })
+        sourceConstraints.weighty = if (sourceOpen) 1.0 else 0.0
+        sourceConstraints.fill = if (sourceOpen) GridBagConstraints.BOTH else GridBagConstraints.HORIZONTAL
 
-        add(telemetryPanel, GridBagConstraints().apply {
-            gridx = 0
-            gridy = 2
+        telemetryConstraints.weighty = if (pipelineOpen || sourceOpen) 0.85 else 1.0
 
-            weightx = 1.0
-            weighty = 0.85
-            fill = GridBagConstraints.BOTH
+        gbl.setConstraints(pipelineSelectorPanel, pipelineConstraints)
+        gbl.setConstraints(sourceSelectorPanel, sourceConstraints)
+        gbl.setConstraints(telemetryPanel, telemetryConstraints)
 
-            insets = Insets(6, 14, 10, 14)
-        })
+        revalidate()
+        repaint()
     }
 
     override fun onActivated() {

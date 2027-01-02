@@ -13,6 +13,8 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
 import java.awt.GraphicsEnvironment
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.SwingUtilities
 import kotlin.system.exitProcess
 
@@ -30,7 +32,8 @@ object EOCVSimUncaughtExceptionHandler : Thread.UncaughtExceptionHandler, KoinCo
     private val crashReporter: CrashReporter by inject()
     private val onCrash: EventHandler by inject(named("onCrash"))
 
-    private var uncaughtExceptionsCount = 0
+    private val uncaughtExceptionsCount = AtomicInteger(0)
+    private val hasCrashed = AtomicBoolean(false)
 
     override fun uncaughtException(t: Thread, e: Throwable) {
         //we don't want the whole app to crash on a simple interrupted exception right?
@@ -40,7 +43,7 @@ object EOCVSimUncaughtExceptionHandler : Thread.UncaughtExceptionHandler, KoinCo
             return
         }
 
-        uncaughtExceptionsCount++
+        val count = uncaughtExceptionsCount.incrementAndGet()
 
         logger.error("Uncaught exception thrown in \"${t.name}\" thread", e)
 
@@ -48,7 +51,10 @@ object EOCVSimUncaughtExceptionHandler : Thread.UncaughtExceptionHandler, KoinCo
 
         // Exit if uncaught exception happened in the main thread
         // since we would be basically in an invalid state if that happened
-        if (t == currentMainThread || isEdt || e !is Exception || uncaughtExceptionsCount > MAX_UNCAUGHT_EXCEPTIONS_BEFORE_CRASH) {
+        if (t == currentMainThread || isEdt || e !is Exception || count > MAX_UNCAUGHT_EXCEPTIONS_BEFORE_CRASH) {
+            if (!hasCrashed.compareAndSet(false, true)) {
+                return
+            }
             val file = CrashReport(e).saveCrashReport()
 
             logger.warn("If this error persists, open an issue on EOCV-Sim's GitHub attaching the crash report file.")

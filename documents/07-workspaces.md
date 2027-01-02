@@ -83,6 +83,17 @@ The workspace system also includes template support (`WorkspaceTemplate`, `Defau
 
 This is the app’s way of smoothing the on-ramp for new developers.
 
+## Sandboxed access, project import/export, and plugin editors
+
+Workspaces enforce path isolation through a chroot-style NIO `SandboxFileSystem` so workspace code, web endpoints, and plugins stay scoped to the active project directory.
+
+Additional workspace capabilities include:
+
+- **Project management & `.zip` import/export**: projects can be created from templates, switched, exported as `.zip` archives, and imported directly from the desktop or web UI.
+- **Close guards (`WorkspaceCloseGuard`)**: plugins can register guards consulted before closing or switching projects (for example, to prevent losing unsaved graph changes).
+- **Declarative workspace actions & file editors**: plugins can register `WorkspaceActionDescriptor` entries (e.g. creating a new VisionGraph pipeline) and `WorkspaceFileEditorDescriptor` handlers (`onOpenWeb` and/or `onOpenCanvas`) for custom file extensions.
+- **Workspace config schema**: `WorkspaceConfig` editing is exposed in both Swing and the web UI (`WorkspaceConfigEditor`).
+
 ## Why this subsystem matters
 
 Without workspaces, the app would be limited to bundled code and impossible to extend dynamically. The workspace subsystem gives the simulator its “code in a project folder, compile and reload live” behavior. That is arguably one of the project’s biggest differentiators from a simple OpenCV viewer or demo tool.

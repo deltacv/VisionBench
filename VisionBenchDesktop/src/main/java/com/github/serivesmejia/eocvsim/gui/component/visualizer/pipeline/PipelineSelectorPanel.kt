@@ -5,22 +5,25 @@
 
 package com.github.serivesmejia.eocvsim.gui.component.visualizer.pipeline
 
+import com.github.serivesmejia.eocvsim.gui.EOCVSimIconLibrary
 import com.github.serivesmejia.eocvsim.gui.Visualizer
 import com.github.serivesmejia.eocvsim.gui.component.visualizer.executePipelineActionWithSwingUi
 import com.github.serivesmejia.eocvsim.gui.util.icon.PipelineListIconRenderer
 import com.github.serivesmejia.eocvsim.gui.util.icon.SwingApiIcons
 import com.github.serivesmejia.eocvsim.pipeline.PipelineData
 import com.github.serivesmejia.eocvsim.pipeline.PipelineManager
+import com.github.serivesmejia.eocvsim.pipeline.PipelineSource
 import com.github.serivesmejia.eocvsim.util.ReflectUtil
 import com.github.serivesmejia.eocvsim.util.event.EventListener
 import com.qualcomm.robotcore.eventloop.opmode.OpMode
-import com.qualcomm.robotcore.util.Range
 import org.deltacv.eocvsim.plugin.api.PipelineManagerApi
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Cursor
 import java.awt.Dimension
+import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
@@ -29,10 +32,8 @@ import java.awt.Point
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.BorderFactory
-import javax.swing.Box
-import javax.swing.BoxLayout
 import javax.swing.DefaultListModel
-import javax.swing.JTextField
+import javax.swing.Icon
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JList
@@ -68,8 +69,9 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                     }
                     pipelineSelector.selectedIndex = row
                     beforeSelectedPipeline = if (row >= 0) value else -1
-                    beforeSelectedPipelineData = if (row >= 0) pipelineDataMap[row] else null
+                    beforeSelectedPipelineData = if (row >= 0) pipelineDataMap[row] else currentData
                     updateContextualAction(actionForListIndex(row))
+                    syncCollapsedDisplay(beforeSelectedPipelineData)
                 } finally {
                     suppressSelectionEvents = false
                 }
@@ -85,6 +87,8 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
 
     // <opModeSelector index, PipelineManager index>
     private val indexMap = mutableMapOf<Int, Int>()
+    private var disambiguationPrefixes: Map<Int, String> = emptyMap()
+    private var hoveredRow = -1
 
     val buttonsPanel = PipelineSelectorButtonsPanel()
 
@@ -100,12 +104,6 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
         putClientProperty("JButton.buttonType", "roundRect")
     }
     private var currentPipelineAction: PipelineManagerApi.PipelineActionDescriptor? = null
-
-    private val filterField = JTextField().apply {
-        putClientProperty("JTextField.placeholderText", "Filter pipelines...")
-        putClientProperty("JTextField.showClearButton", true)
-        font = font.deriveFont(12f)
-    }
 
     private val controlLabel = JLabel().apply {
         foreground = Color(252, 211, 77)
@@ -124,12 +122,33 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
         isVisible = false
         background = Color(64, 42, 12)
         border = BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(Color(180, 120, 28), 1, true),
+            BorderFactory.createMatteBorder(0, 0, 1, 0, Color(180, 120, 28)),
             BorderFactory.createEmptyBorder(4, 8, 4, 6)
         )
         add(controlLabel, BorderLayout.CENTER)
         add(unlockControlBtt, BorderLayout.EAST)
     }
+
+    private val selectorBox: CollapsibleSelectorBox = CollapsibleSelectorBox(
+        placeholder = "Search pipelines...",
+        emptyText = "No pipeline selected",
+        listBody = pipelineSelectorScroll,
+        topBanner = controlBannerPanel,
+        onFilterRefresh = { updatePipelinesList() },
+        activeNameProvider = { activePipelineName() ?: "" }
+    )
+
+    var isExpanded: Boolean
+        get() = selectorBox.isExpanded
+        set(value) {
+            selectorBox.isExpanded = value
+        }
+
+    var onExpandedChange: ((Boolean) -> Unit)?
+        get() = selectorBox.onExpandedChange
+        set(value) {
+            selectorBox.onExpandedChange = value
+        }
 
     var allowPipelineSwitching = false
 
@@ -149,18 +168,14 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
             executePipelineActionWithSwingUi(this, action)
         }
         headerPanel.add(pipelineSelectorLabel, BorderLayout.WEST)
-        headerPanel.add(pipelineActionBtt, BorderLayout.EAST)
-
-        val topContainer = JPanel().apply {
-            layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            add(headerPanel)
-            add(Box.createVerticalStrut(4))
-            add(filterField)
-            add(Box.createVerticalStrut(4))
-            add(controlBannerPanel)
+        val headerActions = JPanel(FlowLayout(FlowLayout.RIGHT, 4, 0)).apply {
+            isOpaque = false
+            add(pipelineActionBtt)
+            add(buttonsPanel)
         }
+        headerPanel.add(headerActions, BorderLayout.EAST)
 
-        add(topContainer, GridBagConstraints().apply {
+        add(headerPanel, GridBagConstraints().apply {
             gridx = 0
             gridy = 0
             weightx = 1.0
@@ -168,31 +183,26 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
             insets = Insets(0, 0, 4, 0)
         })
 
-        pipelineSelector.cellRenderer = PipelineListIconRenderer(pipelineManager) { indexMap }
+        pipelineSelector.cellRenderer = PipelineListIconRenderer(
+            pipelineManager,
+            { indexMap },
+            { disambiguationPrefixes },
+            { hoveredRow }
+        )
         pipelineSelector.selectionMode = ListSelectionModel.SINGLE_SELECTION
 
         pipelineSelectorScroll.setViewportView(pipelineSelector)
-        pipelineSelectorScroll.verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_ALWAYS
+        pipelineSelectorScroll.border = BorderFactory.createEmptyBorder()
+        pipelineSelectorScroll.verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED
         pipelineSelectorScroll.horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
 
-        add(pipelineSelectorScroll, GridBagConstraints().apply {
+        add(selectorBox, GridBagConstraints().apply {
             gridx = 0
             gridy = 1
 
             weightx = 1.0
             weighty = 1.0
             fill = GridBagConstraints.BOTH
-
-            ipadx = 120
-            ipady = 20
-        })
-
-        add(buttonsPanel, GridBagConstraints().apply {
-            gridx = 0
-            gridy = 2
-            weightx = 1.0
-            fill = GridBagConstraints.HORIZONTAL
-            insets = Insets(6, 0, 0, 0)
         })
 
         registerListeners()
@@ -214,12 +224,6 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
     }
 
     private fun registerListeners() {
-        filterField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
-            override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = updatePipelinesList()
-            override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = updatePipelinesList()
-            override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = updatePipelinesList()
-        })
-
         pipelineSelector.addListSelectionListener { e ->
             if (e.valueIsAdjusting) return@addListSelectionListener
             val listIndex = pipelineSelector.selectedIndex
@@ -250,6 +254,8 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                         requestSwitchToData()
                         beforeSelectedPipelineData = selectedData
                         beforeSelectedPipeline = indexMap[listIndex] ?: -1
+                        selectorBox.onItemSelected(selectedData.clazz.simpleName)
+                        syncCollapsedDisplay(selectedData)
                     } else if (pipelineManager.pauseReason !== PipelineManager.PauseReason.IMAGE_ONE_ANALYSIS) {
                         this@PipelineSelectorPanel.selectedIndex = beforeSelectedPipeline
                     } else {
@@ -257,14 +263,50 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                         requestSwitchToData()
                         beforeSelectedPipelineData = selectedData
                         beforeSelectedPipeline = indexMap[listIndex] ?: -1
+                        selectorBox.onItemSelected(selectedData.clazz.simpleName)
+                        syncCollapsedDisplay(selectedData)
                     }
                 }
             }
         }
 
+        pipelineSelector.addMouseMotionListener(object : java.awt.event.MouseMotionAdapter() {
+            override fun mouseMoved(e: MouseEvent) {
+                val idx = indexAtPoint(e.point)
+                if (idx != hoveredRow) {
+                    hoveredRow = idx
+                    pipelineSelector.repaint()
+                }
+                val action = actionForListIndex(idx)
+                val onActionZone = action != null && e.x >= pipelineSelector.width - 28
+                pipelineSelector.cursor = if (onActionZone) {
+                    Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                } else {
+                    Cursor.getDefaultCursor()
+                }
+            }
+        })
+
         pipelineSelector.addMouseListener(object : MouseAdapter() {
+            override fun mouseExited(e: MouseEvent) {
+                if (hoveredRow != -1) {
+                    hoveredRow = -1
+                    pipelineSelector.cursor = Cursor.getDefaultCursor()
+                    pipelineSelector.repaint()
+                }
+            }
+
             override fun mouseClicked(e: MouseEvent) {
                 val listIndex = indexAtPoint(e.point)
+
+                if (SwingUtilities.isLeftMouseButton(e) && listIndex != -1 && e.x >= pipelineSelector.width - 28) {
+                    val action = actionForListIndex(listIndex)
+                    if (action != null) {
+                        e.consume()
+                        executePipelineActionWithSwingUi(this@PipelineSelectorPanel, action)
+                        return
+                    }
+                }
 
                 if (SwingUtilities.isRightMouseButton(e)) {
                     if (listIndex == -1) return
@@ -328,13 +370,16 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
         if (control == null) {
             controlBannerPanel.isVisible = false
             pipelineSelector.isEnabled = true
+            selectorBox.isLocked = false
         } else {
             controlLabel.text = "Locked by ${control.ownerLabel}"
             controlLabel.toolTipText = "${control.ownerLabel}: ${control.reason}"
             unlockControlBtt.isVisible = control.canRelease
             controlBannerPanel.isVisible = true
             pipelineSelector.isEnabled = false
+            selectorBox.isLocked = true
         }
+        syncCollapsedDisplay(pipelineManager.currentPipelineData ?: beforeSelectedPipelineData)
         revalidate()
         repaint()
     }
@@ -353,20 +398,39 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
         return pipelineManager.getPipelineAction(data.clazz)
     }
 
-    fun updatePipelinesList() = SwingUtilities.invokeLater {
+    fun updatePipelinesList() {
+        SwingUtilities.invokeLater {
         val listModel = DefaultListModel<String>()
         var selectorIndex = 0
 
         indexMap.clear()
         pipelineDataMap.clear()
 
-        pipelinesData = pipelineManager.pipelines.toArray(arrayOf<PipelineData>())
+        val snapshot = pipelineManager.pipelines.toArray(arrayOf<PipelineData>())
+        pipelinesData = snapshot
 
-        val query = filterField.text.trim().lowercase()
-        for ((managerIndex, pipeline) in pipelineManager.pipelines.withIndex()) {
+        val visibleEntries = mutableListOf<PipelineNameDisambiguator.Entry>()
+        for ((managerIndex, pipeline) in snapshot.withIndex()) {
             if (!ReflectUtil.hasSuperclass(pipeline.clazz, OpMode::class.java) && !pipeline.hidden) {
+                visibleEntries.add(
+                    PipelineNameDisambiguator.Entry(
+                        key = managerIndex,
+                        name = pipeline.clazz.simpleName,
+                        fullName = pipeline.clazz.name
+                    )
+                )
+            }
+        }
+        disambiguationPrefixes = PipelineNameDisambiguator.computePrefixes(visibleEntries)
+
+        val query = selectorBox.activeQuery()
+        var totalVisible = 0
+        for ((managerIndex, pipeline) in snapshot.withIndex()) {
+            if (!ReflectUtil.hasSuperclass(pipeline.clazz, OpMode::class.java) && !pipeline.hidden) {
+                totalVisible++
                 val name = pipeline.clazz.simpleName
-                if (query.isEmpty() || name.lowercase().contains(query)) {
+                val fullName = pipeline.clazz.name
+                if (query.isEmpty() || name.lowercase().contains(query) || fullName.lowercase().contains(query)) {
                     listModel.addElement(name)
                     indexMap[selectorIndex] = managerIndex
                     pipelineDataMap[selectorIndex] = pipeline
@@ -374,6 +438,8 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
                 }
             }
         }
+
+        pipelineSelectorLabel.text = "Pipelines ($totalVisible)"
 
         pipelineSelector.fixedCellWidth = 240
         suppressSelectionEvents = true
@@ -390,12 +456,47 @@ class PipelineSelectorPanel : JPanel(), KoinComponent {
             }
             pipelineSelector.selectedIndex = restoredRow
             beforeSelectedPipeline = if (restoredRow >= 0) (indexMap[restoredRow] ?: -1) else -1
-            beforeSelectedPipelineData = if (restoredRow >= 0) pipelineDataMap[restoredRow] else null
+            beforeSelectedPipelineData = if (restoredRow >= 0) pipelineDataMap[restoredRow] else currentData
             updateContextualAction(actionForListIndex(restoredRow))
+            syncCollapsedDisplay(beforeSelectedPipelineData)
         } finally {
             suppressSelectionEvents = false
         }
         revalAndRepaint()
+        }
+    }
+
+    private fun activePipelineName(): String? {
+        val data = pipelineManager.currentPipelineData ?: beforeSelectedPipelineData
+        return data?.clazz?.simpleName ?: pipelineManager.activeControlInfo?.reason
+    }
+
+    private fun pipelineIconFor(data: PipelineData?): Icon? {
+        if (data == null) return null
+        val action = pipelineManager.getPipelineAction(data.clazz)
+        return SwingApiIcons.resolve(action?.apiIcon, 15)
+            ?: action?.icon
+            ?: when (data.source) {
+                PipelineSource.COMPILED_ON_RUNTIME, PipelineSource.PLUGIN ->
+                    EOCVSimIconLibrary.icoGears.resized(15, 15)
+                else ->
+                    EOCVSimIconLibrary.icoHammer.resized(15, 15)
+            }
+    }
+
+    private fun syncCollapsedDisplay(data: PipelineData?) {
+        val simpleName = data?.clazz?.simpleName ?: pipelineManager.activeControlInfo?.reason
+        val fullName = data?.clazz?.name ?: pipelineManager.activeControlInfo?.reason
+        val mgrIdx = if (data != null) pipelineManager.pipelines.indexOf(data) else -1
+        val prefix = if (mgrIdx >= 0) disambiguationPrefixes[mgrIdx].orEmpty() else ""
+        val htmlDisplay = if (prefix.isNotEmpty() && !simpleName.isNullOrBlank()) {
+            val escPrefix = prefix.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            val escName = simpleName.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            "<html><span style='color:#8e9297'>$escPrefix</span>$escName</html>"
+        } else {
+            null
+        }
+        selectorBox.syncActiveDisplay(simpleName, pipelineIconFor(data), tooltip = fullName, htmlDisplay = htmlDisplay)
     }
 
     fun revalAndRepaint() {

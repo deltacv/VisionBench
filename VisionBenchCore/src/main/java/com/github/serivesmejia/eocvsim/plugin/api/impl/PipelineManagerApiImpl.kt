@@ -59,6 +59,11 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
     override val onPipelineTimeoutHook by apiField { EventHandlerHookApiImpl(owner, internalPipelineManager.onPipelineTimeout) }
     override val onPauseHook by apiField { EventHandlerHookApiImpl(owner, internalPipelineManager.onPause) }
     override val onResumeHook by apiField { EventHandlerHookApiImpl(owner, internalPipelineManager.onResume) }
+    override val onPipelineExceptionHook by apiField { EventHandlerHookApiImpl(owner, internalPipelineManager.onPipelineException) }
+
+    override val latestPipelineException: PipelineExceptionInfo? by liveApiField {
+        internalPipelineManager.latestPipelineException
+    }
 
     override val pipelines: List<PipelineData> by liveApiField {
         internalPipelineManager.pipelines.map {
@@ -208,6 +213,7 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
         reason: String,
         label: String?,
         ttlMs: Long,
+        suppressOutputPrompts: Boolean,
         onReleaseRequested: (() -> Unit)?
     ): PipelineControlHandle = apiImpl {
         val handle = internalPipelineManager.acquireControl(
@@ -215,6 +221,7 @@ class PipelineManagerApiImpl(owner: EOCVSimPlugin, val internalPipelineManager: 
             ownerLabel = label?.takeIf { it.isNotBlank() } ?: pluginDefaultLabel,
             reason = reason,
             ttlMs = ttlMs,
+            suppressOutputPrompts = suppressOutputPrompts,
             onReleaseRequested = onReleaseRequested
         )
         ownedControlHandles.add(handle)

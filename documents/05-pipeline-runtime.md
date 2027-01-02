@@ -156,6 +156,16 @@ When the app is paused, `run()` exits early before calling `processFrameInternal
 
 `pauseOnImages` is another configuration-aware behavior. During pipeline change, if that setting is enabled and the source is an image-based input source, the manager may pause after the first image passes through the pipeline. That makes it easier to inspect a single frame without the runtime continuously advancing through subsequent images.
 
+## Pipeline control leases and contextual actions
+
+Plugins and subsystems can temporarily take exclusive control over pipeline switching via `PipelineManager` control leases (`PipelineControlInfo`, exposed as `activeControlInfo`):
+
+- A lease records `ownerNamespace`, `ownerLabel`, `reason`, `ttlMs` / `expiresAtMs`, and `canRelease`.
+- While a lease is active, UI selectors (both Swing and the web UI) lock pipeline switching and show a `Locked by <ownerLabel>` banner; if `canRelease` is true, the user can explicitly unlock it.
+- A watchdog automatically expires stale leases when their TTL elapses.
+
+Pipelines can also carry a `PipelineActionDescriptor` (registered via `PipelineManagerApi`), exposing contextual per-pipeline actions—such as editing a VisionGraph source or deleting a generated pipeline—uniformly across both Swing and the web UI.
+
 ## Pipeline switching and state handoff
 
 Changing the active pipeline is not just a simple assignment. The `forceChangePipeline(...)` flow does a number of important things:

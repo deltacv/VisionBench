@@ -18,16 +18,23 @@ This directory contains subsystem guides for the project’s major runtime areas
 - [01-overview-and-architecture.md](./01-overview-and-architecture.md) — project structure, lifecycle, and module responsibilities
 - [02-main-eocvsim.md](./02-main-eocvsim.md) — bootstrap flow and central runtime orchestration
 - [03-config-and-settings.md](./03-config-and-settings.md) — config model and user settings flow
-- [04-gui-and-visualizer.md](./04-gui-and-visualizer.md) — Swing UI, control panels, and viewport host
-- [05-pipeline-runtime.md](./05-pipeline-runtime.md) — active pipeline lifecycle, execution, telemetry, and exceptions
-- [06-input-sources.md](./06-input-sources.md) — images, cameras, and source acquisition
-- [07-workspaces.md](./07-workspaces.md) — editable project folders, compiler integration, and watch-based rebuilds
-- [08-plugins-and-superaccess.md](./08-plugins-and-superaccess.md) — plugin loading, repository handling, and security prompts
+- [04-gui-and-visualizer.md](./04-gui-and-visualizer.md) — Swing UI, collapsible selectors, embedded Skiko canvas editor tabs, and viewport host
+- [05-pipeline-runtime.md](./05-pipeline-runtime.md) — active pipeline lifecycle, execution, timeouts, control leases, and contextual actions
+- [06-input-sources.md](./06-input-sources.md) — images, cameras, source acquisition, and source recovery
+- [07-workspaces.md](./07-workspaces.md) — sandboxed project folders, `.zip` import/export, compiler integration, and plugin editors
+- [08-plugins-and-superaccess.md](./08-plugins-and-superaccess.md) — plugin loading, UI-agnostic plugin APIs, `RuntimeMode`, and SuperAccess security
 - [09-vision-and-common-libraries.md](./09-vision-and-common-libraries.md) — rendering layer and foundational shared libraries
 - [10-runtime-utilities.md](./10-runtime-utilities.md) — event handling, lifecycle orchestration, and shared runtime infrastructure
 - [11-tunable-fields.md](./11-tunable-fields.md) — live pipeline tuning, reflection-driven field discovery, and the runtime editor system
-- [12-server-and-webapp.md](./12-server-and-webapp.md) — headless Javalin REST/WebSocket server, MJPEG streaming, NetworkTables bridge, and SvelteKit webapp
+- [12-server-and-webapp.md](./12-server-and-webapp.md) — headless Javalin REST/WebSocket server, ECJ Java editor, MJPEG streaming, plugin proxy, and SvelteKit webapp
 - [13-plugin-dev-toolchain.md](./13-plugin-dev-toolchain.md) — `--dev-plugin` runtime mode, `org.deltacv.visionbench.gradleplugin` Gradle DSL, signing, and composite builds
+
+## Development & future plans (`dev/`)
+
+- [IMPLEMENTATION_PLAN_PLUGIN_DEV_MODE_AND_GRADLE_TOOLCHAIN.md](./dev/IMPLEMENTATION_PLAN_PLUGIN_DEV_MODE_AND_GRADLE_TOOLCHAIN.md) — `--dev-plugin` mode and Gradle plugin toolchain
+- [IMPLEMENTATION_PLAN_SWING_EMBEDDED_EDITOR_TABS.md](./dev/IMPLEMENTATION_PLAN_SWING_EMBEDDED_EDITOR_TABS.md) — Swing embedded Skiko canvas editor tabs
+- [IMPLEMENTATION_PLAN_SBOM.md](./dev/IMPLEMENTATION_PLAN_SBOM.md) — SBOM generation plan
+- [IMPLEMENTATION_PLAN_MCP_SERVER.md](./dev/IMPLEMENTATION_PLAN_MCP_SERVER.md) — future MCP server integration for AI control over VisionBench, Java code, and VisionGraph
 
 ## Core execution path
 

@@ -95,6 +95,16 @@ The app does not expose the entire application runtime to every plugin. Instead,
 - `EventHandlerHookApiImpl`
 - `DialogFactoryApiImpl`
 - `ConfigApiImpl`
+- `WebProxyApi` (for direct HTTP/WebSocket hosting under `/plugin/<plugin>/<id>/`)
+
+## UI-agnostic plugin APIs and `RuntimeMode`
+
+Because VisionBench runs both as a desktop Swing app (`RuntimeMode.DESKTOP`) and a headless server (`RuntimeMode.HEADLESS`), plugins can target both environments from a single codebase without importing Swing:
+
+- **Plugin namespaces**: plugins have isolated namespaces used for workspace actions, control leases, and proxied routes.
+- **Declarative UI descriptors**: `WorkspaceActionDescriptor`, `WorkspaceFileEditorDescriptor` (`onOpenWeb` and/or `onOpenCanvas` with `SkikoCanvasRenderer`), `PipelineActionDescriptor`, and `ConfigSectionSchema` let plugins describe actions, editors, and settings forms once and have both Swing and the SvelteKit webapp render them natively.
+- **Vector icons (`ApiIcon`)**: plugins reference semantic icon names (`edit`, `graph`, `code`, `trash`, etc.) resolved by `SwingApiIcons` on desktop and `ApiIcon.svelte` on the web.
+- **Headless SuperAccess**: in headless/server mode, SuperAccess approval requests are routed to the single-port web UI (`SuperAccessModal`) rather than a Swing dialog, keeping the same `SuperAccessDaemon` trust boundary.
 
 This is the plugin contract. It allows plugin code to talk to the simulator in a stable manner without taking over the entire application. The benefit is cleaner separation of concerns: plugins work with explicit APIs instead of direct references to app internals.
 

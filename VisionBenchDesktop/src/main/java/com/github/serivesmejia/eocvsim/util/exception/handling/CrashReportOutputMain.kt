@@ -10,6 +10,8 @@ import com.github.serivesmejia.eocvsim.BuildInfoVersionProvider
 import com.github.serivesmejia.eocvsim.gui.dialog.CrashReportOutput
 import com.github.serivesmejia.eocvsim.util.SysUtil
 import picocli.CommandLine
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import java.io.File
 import javax.swing.SwingUtilities
 import kotlin.system.exitProcess
@@ -19,6 +21,9 @@ object CrashReportOutputMain {
     private class CrashReportOutputCommandInterface : Runnable {
         @CommandLine.Option(names = ["-p", "--path"], description = ["Specifies the path where the crash report was saved"])
         @JvmField var crashReportPath: String? = null
+
+        @CommandLine.Option(names = ["--header"], description = ["Optional header text to display"])
+        @JvmField var headerText: String? = null
 
         override fun run() {
             if (crashReportPath == null || crashReportPath!!.isEmpty()) {
@@ -32,11 +37,17 @@ object CrashReportOutputMain {
                 exitProcess(1)
             }
 
-            SwingUtilities.invokeLater(FlatArcDarkIJTheme::setup)
-
             try {
                 val crashContent = SysUtil.loadFileStr(file)
-                CrashReportOutput(crashContent ?: "")
+                SwingUtilities.invokeAndWait {
+                    FlatArcDarkIJTheme.setup()
+                    val dialog = CrashReportOutput(crashContent ?: "", headerText)
+                    dialog.output.addWindowListener(object : WindowAdapter() {
+                        override fun windowClosed(e: WindowEvent) {
+                            exitProcess(0)
+                        }
+                    })
+                }
             } catch (e: Exception) {
                 System.err.println("Failed to display crash report: ${e.message}")
                 e.printStackTrace()
@@ -48,6 +59,8 @@ object CrashReportOutputMain {
     @JvmStatic
     fun main(args: Array<String>) {
         val exitCode = CommandLine(CrashReportOutputCommandInterface()).execute(*args)
-        exitProcess(exitCode)
+        if (exitCode != 0) {
+            exitProcess(exitCode)
+        }
     }
 }

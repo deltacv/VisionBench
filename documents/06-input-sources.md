@@ -93,6 +93,10 @@ This is especially useful for debugging still-image pipelines, where the user wa
 
 This gives the app a “project-like” concept of input configuration, not just ephemeral runtime state.
 
+## Source recovery
+
+When a persisted source fails to load or references a missing asset/device (for example, a moved image file or a disconnected webcam), the runtime tracks it as a recovery item rather than silently dropping it or crashing the pipeline loop. Both the Swing UI and the web UI (`RecoveryModal`) surface these items so the user can re-bind or remove broken sources.
+
 ## Relationship to the pipeline runtime
 
 The input system and pipeline runtime are intentionally decoupled:
