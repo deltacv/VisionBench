@@ -63,6 +63,10 @@ ext {
                 return ["org.jetbrains.skiko:skiko-awt-runtime-linux-x64:$skiko_version"]
             case 'linuxarm64':
                 return ["org.jetbrains.skiko:skiko-awt-runtime-linux-arm64:$skiko_version"]
+            case 'macx86-64':
+                return ["org.jetbrains.skiko:skiko-awt-runtime-macos-x64:$skiko_version"]
+            case 'macarm64':
+                return ["org.jetbrains.skiko:skiko-awt-runtime-macos-arm64:$skiko_version"]
             case 'osxuniversal':
                 return [
                     "org.jetbrains.skiko:skiko-awt-runtime-macos-x64:$skiko_version",

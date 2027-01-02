@@ -20,6 +20,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -48,7 +49,7 @@ class PluginClassLoader(
         throw IOException("Failed to open plugin JAR file", e)
     }
 
-    private val loadedClasses = mutableMapOf<String, Class<*>>()
+    private val loadedClasses = ConcurrentHashMap<String, Class<*>>()
 
     private fun loadClass(entry: ZipEntry, zipFile: ZipFile = this.zipFile): Class<*> {
         val name = entry.name.removeFromEnd(".class").replace('/', '.')
@@ -81,61 +82,68 @@ class PluginClassLoader(
     }
 
     override fun loadClass(name: String, resolve: Boolean): Class<*> {
-        var clazz = loadedClasses[name]
+        synchronized(getClassLoadingLock(name)) {
+            var clazz = loadedClasses[name] ?: findLoadedClass(name)
 
-        try {
-            if (clazz == null) {
-                // 1) ALWAYS deny (no exceptions)
-                for (pkg in dynamicCodePackageAlwaysBlacklist) {
-                    if (name.startsWith(pkg)) {
-                        throw IllegalAccessError("Usage of $name is always forbidden for plugins")
+            try {
+                if (clazz == null) {
+                    // 1) ALWAYS deny (no exceptions)
+                    for (pkg in dynamicCodePackageAlwaysBlacklist) {
+                        if (name.startsWith(pkg)) {
+                            throw IllegalAccessError("Usage of $name is always forbidden for plugins")
+                        }
                     }
+
+                    // 2) Super access skips everything else
+                    if (!pluginLoader.hasSuperAccess) {
+
+                        // 3) Exact class deny (precision kill)
+                        for (cls in dynamicCodeExactMatchBlacklist) {
+                            if (name == cls) {
+                                throw IllegalAccessError("Usage of $name is forbidden for plugins")
+                            }
+                        }
+
+                        // 4) Whitelist gate
+                        var whitelisted = false
+                        for (pkg in dynamicCodePackageWhitelist) {
+                            if (inPackage(name, pkg)) {
+                                whitelisted = true
+                                break
+                            }
+                        }
+
+                        if (!whitelisted) {
+                            throw IllegalAccessError("Plugins are not whitelisted to use $name")
+                        }
+
+                        // 5) Sub-package blacklist (overrides whitelist)
+                        for (pkg in dynamicCodePackageBlacklist) {
+                            if (inPackage(name, pkg)) {
+                                throw IllegalAccessError("Plugins are blacklisted from using $name")
+                            }
+                        }
+                    }
+
+                    val parentLoader = parent ?: getSystemClassLoader()
+                    clazz = parentLoader.loadClass(name)
                 }
-
-                // 2) Super access skips everything else
-                if (!pluginLoader.hasSuperAccess) {
-
-                    // 3) Exact class deny (precision kill)
-                    for (cls in dynamicCodeExactMatchBlacklist) {
-                        if (name == cls) {
-                            throw IllegalAccessError("Usage of $name is forbidden for plugins")
-                        }
-                    }
-
-                    // 4) Whitelist gate
-                    var whitelisted = false
-                    for (pkg in dynamicCodePackageWhitelist) {
-                        if (inPackage(name, pkg)) {
-                            whitelisted = true
-                            break
-                        }
-                    }
-
-                    if (!whitelisted) {
-                        throw IllegalAccessError("Plugins are not whitelisted to use $name")
-                    }
-
-                    // 5) Sub-package blacklist (overrides whitelist)
-                    for (pkg in dynamicCodePackageBlacklist) {
-                        if (inPackage(name, pkg)) {
-                            throw IllegalAccessError("Plugins are blacklisted from using $name")
-                        }
-                    }
+            } catch (e: Throwable) {
+                if (e !is ClassNotFoundException && e !is IllegalAccessError) {
+                    throw e
                 }
+                clazz = try {
+                    loadClassStrict(name)
+                } catch (_: Throwable) {
+                    if (e is IllegalAccessError) throw e
+                    val classpathClass = classFromClasspath(name)
+                    classpathClass ?: throw e
+                }
+            }
 
-                clazz = Class.forName(name)
-            }
-        } catch (e: Throwable) {
-            clazz = try {
-                loadClassStrict(name)
-            } catch (_: Throwable) {
-                val classpathClass = classFromClasspath(name)
-                classpathClass ?: throw e
-            }
+            if (resolve) resolveClass(clazz)
+            return clazz!!
         }
-
-        if (resolve) resolveClass(clazz)
-        return clazz!!
     }
 
     private fun inPackage(className: String, pkg: String): Boolean {

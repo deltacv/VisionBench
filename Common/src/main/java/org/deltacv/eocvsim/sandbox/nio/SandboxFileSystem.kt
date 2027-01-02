@@ -177,13 +177,34 @@ class SandboxFileSystem private constructor(
 
     fun relativizeFromHost(hostPath: Path): SandboxPath? {
         if (!isOpen) return null
-        val normalized = hostPath.toAbsolutePath().normalize()
+        val normalized = resolveHostPath(hostPath)
         if (!normalized.startsWith(sandboxRoot)) return null
         val rel = sandboxRoot.relativize(normalized)
         val segs = (0 until rel.nameCount)
             .map { rel.getName(it).toString() }
             .filter { it.isNotEmpty() && it != "." }
         return SandboxPath(this, true, segs)
+    }
+
+    private fun resolveHostPath(hostPath: Path): Path {
+        val normalized = hostPath.toAbsolutePath().normalize()
+        if (Files.exists(normalized)) {
+            return runCatching { normalized.toRealPath() }.getOrElse { normalized }
+        }
+        // Resolve the deepest existing ancestor so Windows 8.3 short paths / symlinks still match sandboxRoot
+        // even for deleted files.
+        val missing = ArrayDeque<String>()
+        var cursor: Path? = normalized
+        while (cursor != null && !Files.exists(cursor)) {
+            cursor.fileName?.toString()?.let { missing.addFirst(it) }
+            cursor = cursor.parent
+        }
+        if (cursor == null) return normalized
+        var resolved = runCatching { cursor.toRealPath() }.getOrElse { cursor }
+        for (segment in missing) {
+            resolved = resolved.resolve(segment)
+        }
+        return resolved.normalize()
     }
 
     private fun ensureOpen() {

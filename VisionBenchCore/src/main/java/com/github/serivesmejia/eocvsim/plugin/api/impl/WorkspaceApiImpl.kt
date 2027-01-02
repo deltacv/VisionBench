@@ -335,7 +335,13 @@ class WorkspaceApiImpl(
     }
 
     private fun pathKey(path: Path): String {
-        val normalized = path.toAbsolutePath().normalize().toString()
+        val abs = path.toAbsolutePath().normalize()
+        val resolved = if (java.nio.file.Files.exists(abs)) {
+            runCatching { abs.toRealPath() }.getOrElse { abs }
+        } else {
+            abs
+        }
+        val normalized = resolved.toString()
         return if (IS_WINDOWS) normalized.lowercase(Locale.ROOT) else normalized
     }
 
